@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+
+{% block title %}History | Meta Business Automation{% endblock %}
+
+{% block content %}
+<div class="history-container">
+    <div class="history-header">
+        <div>
+            <h2>Created Ad Accounts History</h2>
+            <p>Persistent local record of all accounts created and verified through automation</p>
+        </div>
+        <div class="history-header-actions">
+            <input type="text" id="history-search" class="input-search" placeholder="Search by name, ID, or account..." oninput="filterHistoryTable()">
+            <a href="/" class="btn btn-secondary">← Back to Dashboard</a>
+        </div>
+    </div>
+
+    <div class="table-card">
+        <div class="table-responsive">
+            <table class="data-table" id="history-table">
+                <thead>
+                    <tr>
+                        <th>Instagram</th>
+                        <th>Business Portfolio</th>
+                        <th>Ad Account Name</th>
+                        <th>Ad Account ID</th>
+                        <th>Currency / TZ</th>
+                        <th>Status</th>
+                        <th>Created At</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="history-tbody">
+                    {% if records and records|length > 0 %}
+                        {% for record in records %}
+                        <tr id="row-{{ record.id }}">
+                            <td><strong>@{{ record.instagram_username }}</strong></td>
+                            <td>{{ record.business_name }}</td>
+                            <td><span class="account-name-badge">{{ record.ad_account_name }}</span></td>
+                            <td>
+                                <div class="id-table-cell">
+                                    <code>{{ record.ad_account_id }}</code>
+                                    {% if record.ad_account_id and record.ad_account_id != 'Pending / Not Captured' %}
+                                    <button class="btn btn-xs btn-copy" onclick="copyText('{{ record.ad_account_id }}', this)">Copy</button>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td>{{ record.currency }} ({{ record.timezone }})</td>
+                            <td>
+                                <span class="status-pill {% if record.status == 'SUCCESS' %}status-pill-success{% else %}status-pill-neutral{% endif %}">
+                                    {{ record.status }}
+                                </span>
+                            </td>
+                            <td class="cell-time">{{ record.created_at }}</td>
+                            <td>
+                                <div class="action-cell-buttons">
+                                    <a href="https://business.facebook.com/settings/ad-accounts" target="_blank" class="btn btn-xs btn-outline">Meta</a>
+                                    <button class="btn btn-xs btn-danger-outline" onclick="deleteHistoryItem({{ record.id }})">Delete</button>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    {% else %}
+                        <tr id="no-records-row">
+                            <td colspan="8" class="text-center py-6 text-muted">
+                                No ad accounts created yet. Click "Start Automation" on the Dashboard to create your first ad account.
+                            </td>
+                        </tr>
+                    {% endif %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+function filterHistoryTable() {
+    const query = document.getElementById('history-search').value.toLowerCase();
+    const rows = document.querySelectorAll('#history-tbody tr');
+    rows.forEach(row => {
+        if (row.id === 'no-records-row') return;
+        const text = row.innerText.toLowerCase();
+        row.style.display = text.includes(query) ? '' : 'none';
+    });
+}
+
+async function deleteHistoryItem(id) {
+    if (!confirm('Are you sure you want to delete this local history record? This will not affect Meta.')) {
+        return;
+    }
+    try {
+        const response = await fetch(`/api/history/${id}`, { method: 'DELETE' });
+        if (response.ok) {
+            const row = document.getElementById(`row-${id}`);
+            if (row) row.remove();
+        } else {
+            alert('Failed to delete history record.');
+        }
+    } catch (e) {
+        alert('Network error while deleting record.');
+    }
+}
+</script>
+{% endblock %}

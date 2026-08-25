@@ -1,0 +1,15 @@
+.venv/
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.db
+*.sqlite
+data/profiles/
+data/batch-profiles/
+data/chrome-profile/
+logs/
+.env
+.git/
+.gitignore

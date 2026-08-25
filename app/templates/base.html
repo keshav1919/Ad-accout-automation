@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Meta Business Suite Automation{% endblock %}</title>
+    <meta name="description" content="Local Windows automation for one-run Instagram login and Meta Business Suite ad account creation.">
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="app-layout">
+        <!-- Top Navigation -->
+        <header class="app-header">
+            <div class="header-brand">
+                <div class="brand-icon">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                        <polyline points="2 17 12 22 22 17"></polyline>
+                        <polyline points="2 12 12 17 22 12"></polyline>
+                    </svg>
+                </div>
+                <div class="brand-text">
+                    <span class="brand-title">Meta Business Automation</span>
+                    <span class="brand-badge">Local Runner</span>
+                </div>
+            </div>
+
+            <nav class="header-nav">
+                <a href="/" class="nav-link {% if request.url.path == '/' %}active{% endif %}" id="nav-dashboard">Dashboard</a>
+                <a href="/history" class="nav-link {% if request.url.path == '/history' %}active{% endif %}" id="nav-history">History</a>
+            </nav>
+
+            <div class="header-system-status">
+                <div class="ws-indicator" id="ws-indicator" title="WebSocket Connection Status">
+                    <span class="indicator-dot"></span>
+                    <span class="indicator-label" id="ws-status-text">Connected</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content Area -->
+        <main class="app-main">
+            {% block content %}{% endblock %}
+        </main>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <div class="footer-info">
+                <span>Local Session: <code>http://127.0.0.1:8787</code></span>
+                <span>•</span>
+                <span>Persistent Profile: <code>data/chrome-profile</code></span>
+            </div>
+        </footer>
+    </div>
+
+    <!-- Scripts -->
+    <script src="/static/js/app.js?v=20260821-single-account"></script>
+    {% block extra_scripts %}{% endblock %}
+</body>
+</html>

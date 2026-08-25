@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard | Meta Business Automation{% endblock %}
+
+{% block content %}
+<div class="dashboard-container">
+    
+    <!-- Hero Status Overview -->
+    <section class="status-summary-grid">
+        <!-- Chrome Browser Card -->
+        <div class="summary-card" id="card-chrome">
+            <div class="card-header">
+                <span class="card-title">Chrome Status</span>
+                <span class="status-badge" id="chrome-status-badge">
+                    <span class="badge-dot"></span>
+                    <span class="badge-text" id="chrome-status-text">Checking...</span>
+                </span>
+            </div>
+            <div class="card-detail" id="chrome-detail-text">Persistent Profile Active</div>
+        </div>
+
+        <!-- Instagram Status Card -->
+        <div class="summary-card" id="card-instagram">
+            <div class="card-header">
+                <span class="card-title">Instagram Status</span>
+                <span class="status-badge" id="instagram-status-badge">
+                    <span class="badge-dot"></span>
+                    <span class="badge-text" id="instagram-status-text">Checking...</span>
+                </span>
+            </div>
+            <div class="card-detail" id="instagram-username-text">@{{ status.instagram_username or 'Not Detected' }}</div>
+        </div>
+
+        <!-- Meta Business Suite Card -->
+        <div class="summary-card" id="card-meta">
+            <div class="card-header">
+                <span class="card-title">Meta Business</span>
+                <span class="status-badge status-neutral" id="meta-status-badge">
+                    <span class="badge-dot"></span>
+                    <span class="badge-text" id="meta-status-text">Portfolio</span>
+                </span>
+            </div>
+            <div class="card-detail" id="meta-business-text">{{ status.business_name or 'Personal / Portfolio' }}</div>
+        </div>
+
+        <!-- Automation State Card -->
+        <div class="summary-card" id="card-automation">
+            <div class="card-header">
+                <span class="card-title">Automation Status</span>
+                <span class="status-badge" id="automation-state-badge">
+                    <span class="badge-dot"></span>
+                    <span class="badge-text" id="automation-state-text">{{ status.state }}</span>
+                </span>
+            </div>
+            <div class="card-detail" id="step-detail-text">{{ status.step_detail }}</div>
+        </div>
+    </section>
+
+    <!-- Manual Action Required Alert Banner (Hidden by default) -->
+    <div class="alert-banner alert-warning" id="manual-action-banner" style="display: none;">
+        <div class="alert-icon">⚠️</div>
+        <div class="alert-body">
+            <div class="alert-title">Manual Meta Verification Required in Chrome</div>
+            <div class="alert-message" id="manual-action-msg">
+                Please complete the security challenge, CAPTCHA, or 2FA verification in the opened Chrome window. The automation will automatically continue once verified.
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Automation Control Panel -->
+    <section class="control-panel-card">
+        <div class="panel-header">
+            <div class="panel-header-title">
+                <h2>Workflow Controller</h2>
+                <p>One-click automated Instagram onboarding and Ad Account generation</p>
+            </div>
+            
+            <div class="dry-run-control">
+                <label class="toggle-switch">
+                    <input type="checkbox" id="dry-run-toggle" {% if status.dry_run %}checked{% endif %}>
+                    <span class="toggle-slider"></span>
+                </label>
+                <span class="toggle-label" title="Walk through all navigation and form filling without pressing the final Create button">
+                    Dry Run Mode
+                </span>
+            </div>
+        </div>
+
+        <div class="credentials-panel">
+            <div class="credentials-heading">
+                <div>
+                    <h3>Instagram accounts for this batch</h3>
+                    <p>Run one to five accounts. Two run in parallel; the next pair starts after the current pair finishes.</p>
+                </div>
+                <span class="local-only-badge">1–5 total / 2 parallel</span>
+            </div>
+            <div id="account-inputs" class="account-inputs">
+                {% for account_number in [1] %}
+                <div class="account-login-row" data-account-index="{{ account_number }}">
+                    <div class="account-row-header">
+                        <span class="account-row-title">Account {{ account_number }}</span>
+                        <div class="account-row-actions">
+                            <button type="button" class="process-account-btn">Process this account</button>
+                            <button type="button" class="remove-account-btn" onclick="removeAccountRow(this)" title="Remove account">×</button>
+                        </div>
+                    </div>
+                    <div class="credentials-grid">
+                        <label class="form-field">
+                            <span>Instagram username</span>
+                            <input class="account-username" type="text" autocomplete="off" placeholder="username" spellcheck="false">
+                        </label>
+                        <label class="form-field">
+                            <span>Instagram password</span>
+                            <input class="account-password" type="password" autocomplete="off" placeholder="Password">
+                        </label>
+                        <label class="form-field">
+                            <span>Authenticator 2FA key</span>
+                            <input class="account-2fa-secret" type="password" autocomplete="off" placeholder="Base32 setup key (optional)">
+                        </label>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            <button type="button" class="add-account-btn" id="btn-add-account" onclick="addAccountRow()">
+                <span class="add-account-plus">+</span> Add more account details
+            </button>
+            <p class="credentials-note">One account is shown by default. Use the plus button to add up to five. Password and 2FA keys stay in memory only.</p>
+        </div>
+
+        <!-- Primary Action Buttons -->
+        <div class="action-buttons-group">
+            <button class="btn btn-primary" id="btn-start" onclick="handleStartAutomation()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+                <span>Process All Accounts</span>
+            </button>
+
+            <button class="btn btn-danger" id="btn-stop" onclick="handleStopAutomation()" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"></rect></svg>
+                <span>Stop Automation</span>
+            </button>
+
+            <button class="btn btn-secondary" id="btn-retry" onclick="handleRetryAutomation()">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                <span>Retry Last Step</span>
+            </button>
+        </div>
+
+        <!-- Direct Browser Shortcuts -->
+        <div class="shortcuts-row">
+            <span class="shortcuts-label">Quick Browser Access:</span>
+            <div class="shortcuts-buttons">
+                <button class="btn btn-sm" id="btn-open-ig" onclick="openBrowserTarget('instagram')">Open Instagram</button>
+                <button class="btn btn-sm" id="btn-open-meta" onclick="openBrowserTarget('meta')">Open Meta Business Suite</button>
+                <button class="btn btn-sm" id="btn-open-adacc" onclick="openBrowserTarget('ad-accounts')">View Ad Accounts</button>
+                <a href="/history" class="btn btn-sm" id="btn-view-history">View History</a>
+            </div>
+        </div>
+
+        <!-- State Progression Stepper -->
+        <div class="workflow-stepper">
+            <div class="stepper-title">Workflow Progress</div>
+            <div class="steps-track">
+                <div class="step-node" data-step="CHECK_INSTAGRAM" id="step-CHECK_INSTAGRAM">
+                    <div class="step-bubble">1</div>
+                    <div class="step-caption">Verify Instagram</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="OPEN_META" id="step-OPEN_META">
+                    <div class="step-bubble">2</div>
+                    <div class="step-caption">Meta Suite</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="META_AUTH" id="step-META_AUTH">
+                    <div class="step-bubble">3</div>
+                    <div class="step-caption">IG Login</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="ACCOUNT_SELECTION" id="step-ACCOUNT_SELECTION">
+                    <div class="step-bubble">4</div>
+                    <div class="step-caption">Select Account</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="BUSINESS_SETUP" id="step-BUSINESS_SETUP">
+                    <div class="step-bubble">5</div>
+                    <div class="step-caption">Business Setup</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="OPEN_SETTINGS" id="step-OPEN_SETTINGS">
+                    <div class="step-bubble">6</div>
+                    <div class="step-caption">Settings</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="OPEN_AD_ACCOUNTS" id="step-OPEN_AD_ACCOUNTS">
+                    <div class="step-bubble">7</div>
+                    <div class="step-caption">Ad Accounts</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="START_CREATE" id="step-START_CREATE">
+                    <div class="step-bubble">8</div>
+                    <div class="step-caption">Create Modal</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="FILL_ACCOUNT" id="step-FILL_ACCOUNT">
+                    <div class="step-bubble">9</div>
+                    <div class="step-caption">Fill Name</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="VERIFY_FORM" id="step-VERIFY_FORM">
+                    <div class="step-bubble">10</div>
+                    <div class="step-caption">Validate</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="SUBMIT" id="step-SUBMIT">
+                    <div class="step-bubble">11</div>
+                    <div class="step-caption">Submit</div>
+                </div>
+                <div class="step-line"></div>
+                <div class="step-node" data-step="VERIFY_SUCCESS" id="step-VERIFY_SUCCESS">
+                    <div class="step-bubble">12</div>
+                    <div class="step-caption">Verify ID</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="batch-status-card" id="batch-status-card" style="display:none;">
+        <div class="batch-status-header">
+            <div>
+                <h3>Batch progress</h3>
+                <p id="batch-summary-text">Preparing account queue...</p>
+            </div>
+            <span class="local-only-badge" id="batch-concurrency-badge">Maximum 2 running</span>
+        </div>
+        <div class="batch-jobs-grid" id="batch-jobs-grid"></div>
+    </section>
+
+    <!-- Success Result Card (Hidden until successful creation) -->
+    <section class="success-result-card" id="success-card" style="display: none;">
+        <div class="success-header">
+            <div class="success-icon">✅</div>
+            <div class="success-title-wrap">
+                <h3>AD ACCOUNT CREATED SUCCESSFULLY</h3>
+                <p>Verified and recorded in local SQLite database</p>
+            </div>
+        </div>
+
+        <div class="success-details-grid">
+            <div class="success-detail-item">
+                <span class="detail-label">Instagram Handle:</span>
+                <span class="detail-value" id="success-ig-username">@active_user</span>
+            </div>
+            <div class="success-detail-item">
+                <span class="detail-label">Business Portfolio:</span>
+                <span class="detail-value" id="success-business-name">Default Business</span>
+            </div>
+            <div class="success-detail-item">
+                <span class="detail-label">Ad Account Name:</span>
+                <span class="detail-value highlight-value" id="success-ad-account-name">Nova Ads 4821</span>
+            </div>
+            <div class="success-detail-item">
+                <span class="detail-label">Ad Account ID:</span>
+                <div class="id-copy-wrap">
+                    <code class="account-id-badge" id="success-ad-account-id">123456789012345</code>
+                    <button class="btn btn-xs btn-copy" onclick="copySuccessId()">Copy ID</button>
+                </div>
+            </div>
+            <div class="success-detail-item">
+                <span class="detail-label">Currency / Timezone:</span>
+                <span class="detail-value" id="success-account-defaults">Selected currency / selected timezone</span>
+            </div>
+            <div class="success-detail-item">
+                <span class="detail-label">Timestamp:</span>
+                <span class="detail-value" id="success-timestamp">2026-08-18 20:30:00</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Live Automation Terminal Logs -->
+    <section class="terminal-card">
+        <div class="terminal-header">
+            <div class="terminal-header-title">
+                <span class="terminal-dot red"></span>
+                <span class="terminal-dot yellow"></span>
+                <span class="terminal-dot green"></span>
+                <span class="terminal-name">Live Automation Activity Stream</span>
+            </div>
+            <div class="terminal-actions">
+                <label class="autoscroll-toggle">
+                    <input type="checkbox" id="autoscroll-checkbox" checked>
+                    <span>Auto-scroll</span>
+                </label>
+                <button class="btn btn-xs btn-secondary" onclick="clearLogs()">Clear</button>
+            </div>
+        </div>
+        <div class="terminal-body" id="terminal-logs">
+            <div class="log-line log-info">
+                <span class="log-time">[System]</span>
+                <span class="log-msg">Dashboard ready. Waiting for user action...</span>
+            </div>
+        </div>
+    </section>
+
+</div>
+{% endblock %}
