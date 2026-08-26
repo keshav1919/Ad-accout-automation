@@ -10,6 +10,7 @@ def msg_welcome(free_remaining: Optional[int] = None) -> str:
         f"{trial_str}"
         "Select an automation section below:\n"
         "• 📊 Ad Account Automation\n"
+        "• ⚡ Mass Fix (Ultimate only)\n"
         "• 🔗 FB Add (Ultimate only)\n\n"
         "Or send account details directly in exactly 3 lines:\n\n"
         "username\n"
@@ -38,7 +39,7 @@ def msg_help() -> str:
         "⭐ Plans:\n"
         "• 🆓 Free Trial: 3 successful Ad Account creations free!\n"
         "• ⭐ Pro Plan: 1 task at a time (1-by-1)\n"
-        "• 👑 Ultimate Plan: 2 tasks in parallel + Unlimited Queuing"
+        "• 👑 Ultimate Plan: 2 tasks in parallel + Unlimited Queuing + Mass Fix & FB Add"
     )
 
 
@@ -444,6 +445,7 @@ def kb_start_sections():
     from telegram.constants import KeyboardButtonStyle
     keyboard = [
         [InlineKeyboardButton("📊 Ad Account Automation", callback_data="select_ad_account", style=KeyboardButtonStyle.SUCCESS)],
+        [InlineKeyboardButton("⚡ Mass Fix (Multi Accounts)", callback_data="select_mass_fix", style=KeyboardButtonStyle.PRIMARY)],
         [InlineKeyboardButton("🔗 FB Add (Connect FB)", callback_data="select_fb_add", style=KeyboardButtonStyle.PRIMARY)],
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -467,17 +469,18 @@ def kb_main_reply_keyboard():
     keyboard = [
         [
             KeyboardButton("📊 Ad Account Automation"),
+            KeyboardButton("⚡ Mass Fix"),
+        ],
+        [
             KeyboardButton("🔗 FB Add"),
-        ],
-        [
             KeyboardButton("👑 My Plan"),
-            KeyboardButton("📊 Job Status"),
         ],
         [
-            KeyboardButton("📖 Help"),
+            KeyboardButton("📊 Job Status"),
             KeyboardButton("⚡ Server Status"),
         ],
         [
+            KeyboardButton("📖 Help"),
             KeyboardButton("❌ Close Menu"),
         ],
     ]
@@ -587,3 +590,99 @@ def msg_fb_add_queued(username: str, job_id: str, position: int) -> str:
         f"Position: {position}\n\n"
         f"FB Add operates as a serial queue and will start when the worker is free."
     )
+
+
+def msg_mass_fix_prompt() -> str:
+    """Prompt for Ultimate Mass Fix multi-account automation."""
+    return (
+        "⚡ MASS FIX (MULTI AD ACCOUNTS)\n\n"
+        "👑 *Ultimate Plan Feature*\n\n"
+        "Send multiple Instagram accounts at once in 3-line blocks:\n\n"
+        "`username1`\n"
+        "`password1`\n"
+        "`2fa_key1`\n\n"
+        "`username2`\n"
+        "`password2`\n"
+        "`2fa_key2`\n\n"
+        "`username3`\n"
+        "`password3`\n"
+        "`2fa_key3`\n\n"
+        "⚡ *Parallel Processing:*\n"
+        "• Up to 2 accounts run simultaneously in parallel\n"
+        "• Remaining accounts stay in queue (pending) and run automatically as slots free up\n"
+        "• You will receive completion notifications and billing screenshots for each account!"
+    )
+
+
+def msg_mass_fix_ultimate_required() -> str:
+    """Access denied message when a non-Ultimate user tries to use Mass Fix."""
+    return (
+        "🔒 ULTIMATE PLAN REQUIRED\n\n"
+        "✨ The *Mass Fix (Multi Ad Accounts)* feature is exclusive to Ultimate Plan users.\n\n"
+        "💎 Upgrade to Ultimate Plan for:\n"
+        "• Mass Multi-Account Creation from a single message\n"
+        "• 2 Parallel Workers processing accounts simultaneously\n"
+        "• Unlimited Queuing for all remaining accounts\n"
+        "• Automatic Billing Screenshots & Live Status\n\n"
+        "👇 Tap below to contact Admin in DM and upgrade your plan:"
+    )
+
+
+def msg_mass_fix_invalid_format(error_details: Optional[List[str]] = None) -> str:
+    """Error message when multi-account input cannot be parsed."""
+    err_str = ""
+    if error_details:
+        err_str = "\n\n⚠️ " + "\n⚠️ ".join(error_details[:5])
+    return (
+        "❌ INVALID MULTI-ACCOUNT FORMAT\n\n"
+        "Please send accounts in 3 lines per account (separated by empty lines):\n\n"
+        "username1\n"
+        "password1\n"
+        "2fa_key1\n\n"
+        "username2\n"
+        "password2\n"
+        "2fa_key2"
+        f"{err_str}"
+    )
+
+
+def msg_mass_fix_summary(
+    total: int,
+    started: int,
+    queued: int,
+    skipped: int,
+    account_items: List[Dict[str, Any]],
+) -> str:
+    """Structured batch submission report for Mass Fix."""
+    lines = [
+        "⚡ MASS FIX BATCH SUBMITTED\n",
+        f"📊 Total Accounts: {total}",
+        f"🟢 Started (Running): {started}",
+        f"⏳ Queued (Pending): {queued}",
+    ]
+    if skipped > 0:
+        lines.append(f"⚠️ Skipped / Errors: {skipped}")
+    lines.append("\n👥 Account Status:")
+    for idx, item in enumerate(account_items, start=1):
+        u = item.get("username", "unknown")
+        status = item.get("status", "UNKNOWN")
+        job_id = item.get("job_id")
+        pos = item.get("position")
+        reason = item.get("reason", "")
+        if status == "STARTED":
+            lines.append(f"{idx}. @{u} — 🟢 Running (#{job_id})")
+        elif status == "QUEUED":
+            pos_str = f" (Pos #{pos})" if pos else ""
+            lines.append(f"{idx}. @{u} — ⏳ Queued{pos_str} (#{job_id})")
+        elif status == "ALREADY_CREATED":
+            lines.append(f"{idx}. @{u} — ⚠️ Skipped (Already Created)")
+        elif status == "DUPLICATE":
+            lines.append(f"{idx}. @{u} — ⚠️ Skipped (Active Job Exists)")
+        elif status == "INVALID_TOTP":
+            lines.append(f"{idx}. @{u} — ❌ Invalid 2FA Key")
+        else:
+            lines.append(f"{idx}. @{u} — ❌ Skipped ({reason or status})")
+
+    lines.append("\nℹ️ Each account will send its result and billing screenshot upon completion.")
+    return "\n".join(lines)
+

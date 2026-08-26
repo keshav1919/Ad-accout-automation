@@ -91,6 +91,9 @@ def test_grant_and_revoke_pro_and_ultimate_access(monkeypatch):
 
 
 def test_auto_expiry_system():
+    # Clean previous state for test isolation
+    cleanup_expired_plans()
+
     # Grant plan with negative duration (already expired)
     db = SessionLocal()
     past_time = datetime.now(timezone.utc) - timedelta(hours=2)

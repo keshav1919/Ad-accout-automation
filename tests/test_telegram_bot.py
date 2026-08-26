@@ -19,11 +19,17 @@ from bot.messages import (
     msg_verification_required,
     msg_status_report,
     msg_server_status,
+    msg_mass_fix_prompt,
+    msg_mass_fix_ultimate_required,
+    msg_mass_fix_invalid_format,
+    msg_mass_fix_summary,
+    kb_start_sections,
+    kb_main_reply_keyboard,
 )
 from bot.permissions import is_owner, is_pro_user, is_ultimate_user, get_user_max_parallel_jobs
 from bot.job_manager import JobManager, Job, classify_error
 from automation.states import AutomationState
-from automation.instagram import InstagramCredentials, generate_totp_code
+from automation.instagram import InstagramCredentials, generate_totp_code, parse_multi_account_credentials
 from utils.logger import sanitize_text
 
 
@@ -406,3 +412,193 @@ async def test_server_command_security(monkeypatch):
     assert "SERVER STATUS" in reply_text
     assert "Running jobs" in reply_text
     assert "Process RAM" in reply_text
+
+
+# ==============================================================================
+# 5. Mass Fix Multi-Account Tests
+# ==============================================================================
+def test_parse_multi_account_credentials_blocks():
+    text = (
+        "user1\npass1\nJBSWY3DPEHPK3PXP\n\n"
+        "user2\npass2\nJBSWY3DPEHPK3PXP\n\n"
+        "@user3\npass3\nJBSWY3DPEHPK3PXP"
+    )
+    creds, errors = parse_multi_account_credentials(text)
+    assert len(creds) == 3
+    assert len(errors) == 0
+    assert creds[0].username == "user1"
+    assert creds[1].username == "user2"
+    assert creds[2].username == "user3"
+
+
+def test_parse_multi_account_credentials_continuous_lines():
+    text = (
+        "user1\npass1\nJBSWY3DPEHPK3PXP\n"
+        "user2\npass2\nJBSWY3DPEHPK3PXP"
+    )
+    creds, errors = parse_multi_account_credentials(text)
+    assert len(creds) == 2
+    assert creds[0].username == "user1"
+    assert creds[1].username == "user2"
+
+
+def test_parse_multi_account_credentials_delimited():
+    text = (
+        "user1:pass1:JBSWY3DPEHPK3PXP\n"
+        "user2|pass2|JBSWY3DPEHPK3PXP\n"
+        "user3\tpass3\tJBSWY3DPEHPK3PXP"
+    )
+    creds, errors = parse_multi_account_credentials(text)
+    assert len(creds) == 3
+    assert creds[0].username == "user1"
+    assert creds[1].username == "user2"
+    assert creds[2].username == "user3"
+
+
+def test_parse_multi_account_credentials_duplicates_and_invalid_totp():
+    text = (
+        "user1\npass1\nJBSWY3DPEHPK3PXP\n\n"
+        "user1\npass1\nJBSWY3DPEHPK3PXP\n\n"
+        "user2\npass2\nINVALID_KEY_123"
+    )
+    creds, errors = parse_multi_account_credentials(text)
+    assert len(creds) == 1
+    assert creds[0].username == "user1"
+    assert any("Duplicate" in e for e in errors)
+    assert any("Invalid 2FA" in e for e in errors)
+
+
+def test_mass_fix_messages_and_keyboards():
+    # 1. Prompt message
+    prompt = msg_mass_fix_prompt()
+    assert "MASS FIX" in prompt
+    assert "Ultimate Plan Feature" in prompt
+    assert "Parallel Processing" in prompt
+
+    # 2. Access required message
+    req = msg_mass_fix_ultimate_required()
+    assert "ULTIMATE PLAN REQUIRED" in req
+    assert "Mass Fix" in req
+
+    # 3. Invalid format message
+    inv = msg_mass_fix_invalid_format(["Invalid format on line 4"])
+    assert "INVALID MULTI-ACCOUNT FORMAT" in inv
+    assert "Invalid format on line 4" in inv
+
+    # 4. Summary message
+    account_items = [
+        {"username": "user1", "status": "STARTED", "job_id": "A1B2C3"},
+        {"username": "user2", "status": "STARTED", "job_id": "D4E5F6"},
+        {"username": "user3", "status": "QUEUED", "job_id": "7890AB", "position": 1},
+        {"username": "user4", "status": "ALREADY_CREATED"},
+    ]
+    summary = msg_mass_fix_summary(
+        total=4, started=2, queued=1, skipped=1, account_items=account_items
+    )
+    assert "MASS FIX BATCH SUBMITTED" in summary
+    assert "Total Accounts: 4" in summary
+    assert "Started (Running): 2" in summary
+    assert "Queued (Pending): 1" in summary
+    assert "Skipped / Errors: 1" in summary
+    assert "1. @user1 — 🟢 Running (#A1B2C3)" in summary
+    assert "3. @user3 — ⏳ Queued (Pos #1) (#7890AB)" in summary
+    assert "4. @user4 — ⚠️ Skipped (Already Created)" in summary
+
+    # 5. Keyboards
+    start_kb = kb_start_sections()
+    callback_datas = [btn.callback_data for row in start_kb.inline_keyboard for btn in row]
+    assert "select_mass_fix" in callback_datas
+
+    reply_kb = kb_main_reply_keyboard()
+    button_texts = [btn.text for row in reply_kb.keyboard for btn in row]
+    assert "⚡ Mass Fix" in button_texts
+
+
+@pytest.mark.asyncio
+async def test_mass_fix_callback_handler(monkeypatch):
+    from bot.handlers import handle_callback_query
+    monkeypatch.setattr(config, "OWNER_TELEGRAM_ID", 5232576810)
+
+    # 1. Non-Ultimate user clicking select_mass_fix
+    mock_query = MagicMock()
+    mock_query.data = "select_mass_fix"
+    mock_query.answer = AsyncMock()
+    mock_query.edit_message_text = AsyncMock()
+    mock_user = MagicMock(id=123456)
+    mock_update = MagicMock(callback_query=mock_query, effective_user=mock_user, effective_chat=MagicMock(id=123456))
+    mock_context = MagicMock()
+
+    with patch("bot.handlers.is_ultimate_user", return_value=False):
+        await handle_callback_query(mock_update, mock_context)
+        mock_query.answer.assert_called_with(text="Ultimate Plan Required 🔒", show_alert=True)
+        assert mock_query.edit_message_text.called
+
+    # 2. Ultimate user clicking select_mass_fix
+    mock_query.reset_mock()
+    mock_context.user_data = {}
+    with patch("bot.handlers.is_ultimate_user", return_value=True):
+        await handle_callback_query(mock_update, mock_context)
+        mock_query.answer.assert_called_with(text="Selected: Mass Fix ⚡")
+        assert mock_context.user_data.get("automation_section") == "mass_fix"
+        assert mock_query.edit_message_text.called
+
+
+@pytest.mark.asyncio
+async def test_mass_fix_reply_button_handler(monkeypatch):
+    from bot.handlers import handle_text_message
+    monkeypatch.setattr(config, "OWNER_TELEGRAM_ID", 5232576810)
+
+    mock_msg = MagicMock()
+    mock_msg.reply_text = AsyncMock()
+    mock_msg.text = "⚡ Mass Fix"
+    mock_user = MagicMock(id=5232576810, username="owner")
+    mock_chat = MagicMock(id=5232576810)
+    mock_update = MagicMock(effective_message=mock_msg, effective_user=mock_user, effective_chat=mock_chat)
+    mock_context = MagicMock(user_data={})
+
+    with patch("bot.handlers.is_ultimate_user", return_value=True), patch("bot.handlers._check_sub", return_value=True):
+        await handle_text_message(mock_update, mock_context)
+        assert mock_context.user_data.get("automation_section") == "mass_fix"
+        mock_msg.reply_text.assert_called_once()
+        assert "MASS FIX" in mock_msg.reply_text.call_args[0][0]
+
+
+@pytest.mark.asyncio
+async def test_mass_fix_batch_submission_handler(monkeypatch):
+    from bot.handlers import handle_text_message
+    monkeypatch.setattr(config, "OWNER_TELEGRAM_ID", 5232576810)
+
+    batch_input = (
+        "user1\npass1\nJBSWY3DPEHPK3PXP\n\n"
+        "user2\npass2\nJBSWY3DPEHPK3PXP\n\n"
+        "user3\npass3\nJBSWY3DPEHPK3PXP\n\n"
+        "user4\npass4\nJBSWY3DPEHPK3PXP"
+    )
+
+    mock_msg = MagicMock()
+    mock_msg.reply_text = AsyncMock()
+    mock_msg.text = batch_input
+    mock_user = MagicMock(id=5232576810, username="owner")
+    mock_chat = MagicMock(id=5232576810)
+    mock_update = MagicMock(effective_message=mock_msg, effective_user=mock_user, effective_chat=mock_chat)
+    mock_context = MagicMock(user_data={"automation_section": "mass_fix"})
+
+    submitted_jobs = []
+    async def mock_submit(user_id, chat_id, username, password, totp_secret, callback):
+        job = MagicMock(job_id=f"ID_{username}", username=username, position=len(submitted_jobs) + 1)
+        res_code = "STARTED" if len(submitted_jobs) < 2 else "QUEUED"
+        submitted_jobs.append(job)
+        return job, res_code
+
+    with patch("bot.handlers.is_ultimate_user", return_value=True), \
+         patch("bot.handlers._check_sub", return_value=True), \
+         patch("bot.handlers.job_manager.submit_job", side_effect=mock_submit):
+        await handle_text_message(mock_update, mock_context)
+        assert len(submitted_jobs) == 4
+        mock_msg.reply_text.assert_called_once()
+        summary_text = mock_msg.reply_text.call_args[0][0]
+        assert "MASS FIX BATCH SUBMITTED" in summary_text
+        assert "Total Accounts: 4" in summary_text
+        assert "Started (Running): 2" in summary_text
+        assert "Queued (Pending): 2" in summary_text
+

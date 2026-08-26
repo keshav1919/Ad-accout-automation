@@ -3,10 +3,11 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import re
 import struct
 import time
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional, Tuple, List, Dict, Any, Set
 
 from playwright.async_api import Page
 
@@ -79,6 +80,137 @@ def generate_totp_code(secret: str, timestamp: Optional[float] = None) -> str:
     offset = digest[-1] & 0x0F
     value = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
     return f"{value % 1_000_000:06d}"
+
+
+def _split_delimited_line(line: str) -> Optional[Tuple[str, str, Optional[str]]]:
+    """Try splitting a single line by standard delimiters (: | \t ,)."""
+    for delim in (":", "|", "\t", ","):
+        if delim in line:
+            parts = [p.strip() for p in line.split(delim)]
+            if len(parts) >= 3:
+                return parts[0], parts[1], parts[2]
+            elif len(parts) == 2:
+                return parts[0], parts[1], None
+    return None
+
+
+def parse_multi_account_credentials(text: str) -> Tuple[List[InstagramCredentials], List[str]]:
+    """
+    Parse multiple Instagram account credentials from multi-line text input.
+
+    Supported input patterns:
+    1. 3-line blocks separated by blank lines:
+       user1
+       pass1
+       2fa1
+
+       user2
+       pass2
+       2fa2
+    2. Continuous non-empty lines in multiples of 3 (e.g. 6, 9, 12 lines):
+       user1
+       pass1
+       2fa1
+       user2
+       pass2
+       2fa2
+    3. One account per line using delimiters (':', '|', ',', '\t'):
+       user1:pass1:2fa1
+       user2|pass2|2fa2
+
+    Returns:
+      (valid_credentials_list, errors_or_warnings_list)
+    """
+    raw_text = (text or "").strip()
+    if not raw_text:
+        return [], ["No credentials provided."]
+
+    raw_candidates: List[Tuple[str, str, Optional[str]]] = []
+    errors: List[str] = []
+
+    # 1. Check if text has blocks separated by blank lines
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", raw_text) if b.strip()]
+
+    if len(blocks) > 1:
+        for idx, block in enumerate(blocks, start=1):
+            block_lines = [l.strip() for l in block.splitlines() if l.strip()]
+            if len(block_lines) == 3:
+                raw_candidates.append((block_lines[0], block_lines[1], block_lines[2]))
+            elif len(block_lines) == 2:
+                raw_candidates.append((block_lines[0], block_lines[1], None))
+            elif len(block_lines) == 1:
+                delim_res = _split_delimited_line(block_lines[0])
+                if delim_res:
+                    raw_candidates.append(delim_res)
+                else:
+                    errors.append(f"Block #{idx} has invalid format: '{block_lines[0]}'.")
+            elif len(block_lines) > 3 and len(block_lines) % 3 == 0:
+                for i in range(0, len(block_lines), 3):
+                    raw_candidates.append((block_lines[i], block_lines[i + 1], block_lines[i + 2]))
+            else:
+                errors.append(
+                    f"Block #{idx} has {len(block_lines)} lines (expected 3 lines: username, password, 2fa_key)."
+                )
+    else:
+        # Single block of text
+        all_lines = [l.strip() for l in raw_text.splitlines() if l.strip()]
+
+        # Check if lines are delimited individually (e.g. user:pass:2fa)
+        delim_matches = [_split_delimited_line(l) for l in all_lines]
+        if all(m is not None for m in delim_matches) and len(all_lines) > 0:
+            raw_candidates.extend(delim_matches)  # type: ignore
+        elif len(all_lines) % 3 == 0:
+            for i in range(0, len(all_lines), 3):
+                raw_candidates.append((all_lines[i], all_lines[i + 1], all_lines[i + 2]))
+        elif len(all_lines) == 2:
+            raw_candidates.append((all_lines[0], all_lines[1], None))
+        else:
+            # Try parsing line-by-line with delimiters
+            matched_any = False
+            for line_idx, line in enumerate(all_lines, start=1):
+                res = _split_delimited_line(line)
+                if res:
+                    raw_candidates.append(res)
+                    matched_any = True
+                else:
+                    errors.append(f"Line {line_idx} has invalid format: '{line}'.")
+            if not matched_any and not raw_candidates:
+                errors.append(
+                    f"Received {len(all_lines)} lines. Expected 3 lines per account (username, password, 2fa_key)."
+                )
+
+    # 2. Validate and normalize each candidate
+    valid_creds: List[InstagramCredentials] = []
+    seen_usernames: Set[str] = set()
+
+    for u_raw, p_raw, t_raw in raw_candidates:
+        u_clean = u_raw.strip().lstrip("@")
+        p_clean = p_raw.strip() if p_raw else ""
+        t_clean = normalize_totp_secret(t_raw.strip()) if t_raw and t_raw.strip() else None
+
+        if not u_clean:
+            errors.append("Encountered entry with missing username.")
+            continue
+        if not p_clean:
+            errors.append(f"Missing password for @{u_clean}.")
+            continue
+
+        if t_clean:
+            try:
+                generate_totp_code(t_clean)
+            except Exception:
+                errors.append(f"Invalid 2FA authenticator key for @{u_clean}.")
+                continue
+
+        u_lower = u_clean.lower()
+        if u_lower in seen_usernames:
+            errors.append(f"Duplicate username @{u_clean} in submitted batch was skipped.")
+            continue
+
+        seen_usernames.add(u_lower)
+        valid_creds.append(InstagramCredentials(username=u_clean, password=p_clean, totp_secret=t_clean))
+
+    return valid_creds, errors
 
 
 def is_instagram_rejection_message(message: str) -> bool:

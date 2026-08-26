@@ -14,6 +14,7 @@ from telegram.ext import (
     filters,
 )
 
+from automation.instagram import InstagramCredentials, parse_multi_account_credentials
 from bot.config import config
 from bot.job_manager import Job, job_manager
 from bot.fb_add_manager import FBAddJob, fb_add_manager
@@ -50,6 +51,10 @@ from bot.messages import (
     msg_fb_add_started,
     msg_fb_add_queued,
     msg_ultimate_process_select,
+    msg_mass_fix_prompt,
+    msg_mass_fix_ultimate_required,
+    msg_mass_fix_invalid_format,
+    msg_mass_fix_summary,
     kb_force_sub,
     kb_contact_admin,
     kb_job_running,
@@ -622,7 +627,28 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
             if update.effective_chat:
                 await context.bot.send_message(chat_id=update.effective_chat.id, text=prompt_text)
 
-    # 8. Section Selection: FB Add
+    # 8. Section Selection: Mass Fix (Ultimate Only)
+    elif data == "select_mass_fix":
+        if not is_ultimate_user(user_id):
+            await query.answer(text="Ultimate Plan Required 🔒", show_alert=True)
+            req_text = msg_mass_fix_ultimate_required()
+            try:
+                await query.edit_message_text(req_text, reply_markup=kb_contact_admin())
+            except Exception:
+                if update.effective_chat:
+                    await context.bot.send_message(chat_id=update.effective_chat.id, text=req_text, reply_markup=kb_contact_admin())
+            return
+
+        context.user_data["automation_section"] = "mass_fix"
+        await query.answer(text="Selected: Mass Fix ⚡")
+        prompt_text = msg_mass_fix_prompt()
+        try:
+            await query.edit_message_text(prompt_text, parse_mode="Markdown")
+        except Exception:
+            if update.effective_chat:
+                await context.bot.send_message(chat_id=update.effective_chat.id, text=prompt_text, parse_mode="Markdown")
+
+    # 9. Section Selection: FB Add
     elif data == "select_fb_add":
         if not is_ultimate_user(user_id):
             await query.answer(text="Ultimate Plan Required 🔒", show_alert=True)
@@ -999,8 +1025,138 @@ async def _start_fb_add_job(
         )
 
 
+async def _start_mass_fix_batch(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: int,
+    chat_id: int,
+    accounts: List[InstagramCredentials],
+    reply_to_message=None,
+):
+    """Submit a batch of accounts for Mass Fix Ad Account automation."""
+    account_results: List[Dict[str, Any]] = []
+    started_count = 0
+    queued_count = 0
+    skipped_count = 0
+
+    async def on_job_completed(job: Job):
+        """Callback invoked when automation finishes for a job."""
+        try:
+            if job.status == "SUCCESS":
+                ad_id = job.created_account.get("ad_account_id") if job.created_account else "Verified"
+                ad_name = job.created_account.get("ad_account_name") if job.created_account else config.AD_ACCOUNT_NAME
+
+                free_trial_text = None
+                if not is_pro_user(job.user_id):
+                    new_count = increment_user_free_success(job.user_id)
+                    remaining = max(0, config.FREE_TRIAL_LIMIT - new_count)
+                    if remaining == 0:
+                        free_trial_text = (
+                            f"🎁 Free Trial: {new_count}/{config.FREE_TRIAL_LIMIT} used (0 remaining).\n"
+                            f"⚠️ You have used all {config.FREE_TRIAL_LIMIT} free trial Ad Accounts. "
+                            "To continue creating Ad Accounts, please purchase a Pro or Ultimate plan."
+                        )
+                    else:
+                        free_trial_text = f"🎁 Free Trial: {new_count}/{config.FREE_TRIAL_LIMIT} used ({remaining} remaining)."
+
+                reply = msg_job_success(
+                    username=job.username,
+                    ad_account_id=ad_id,
+                    ad_account_name=ad_name,
+                    password=job.password_backup,
+                    totp_secret=job.totp_secret_backup,
+                    free_trial_info=free_trial_text,
+                )
+            elif job.status == "VERIFICATION_REQUIRED":
+                reply = msg_verification_required(job.username)
+            elif job.status == "CANCELLED":
+                reply = f"⏹️ Automation cancelled for @{job.username} (Job #{job.job_id})."
+            else:
+                reply = msg_job_failed(job.username, job.job_id, job.error_category or "Automation failed")
+
+            try:
+                await context.bot.send_message(chat_id=job.chat_id, text=reply)
+            except Exception as result_exc:
+                log_event(
+                    "error",
+                    f"Failed sending result message to chat {job.chat_id}: {result_exc}",
+                )
+
+            if job.billing_screenshot:
+                try:
+                    await context.bot.send_photo(
+                        chat_id=job.chat_id,
+                        photo=InputFile(
+                            job.billing_screenshot,
+                            filename=f"billing-{job.job_id}.jpg",
+                        ),
+                        caption=(
+                            f"Billing and Payments 💳 "
+                            f"@{job.username} (Job #{job.job_id})."
+                        ),
+                    )
+                except Exception as photo_exc:
+                    log_event(
+                        "error",
+                        f"Failed sending billing screenshot to chat {job.chat_id}: {photo_exc}",
+                    )
+                    await context.bot.send_message(
+                        chat_id=job.chat_id,
+                        text="The billing screenshot could not be delivered. The browser will now close.",
+                    )
+            elif job.billing_screenshot_attempted:
+                await context.bot.send_message(
+                    chat_id=job.chat_id,
+                    text=(
+                        "The billing-details screenshot could not be captured after "
+                        "the creation attempt. The automation browser will now close."
+                    ),
+                )
+        except Exception as exc:
+            log_event("error", f"Failed sending completion message to chat {job.chat_id}: {exc}")
+
+    for creds in accounts:
+        job, result_code = await job_manager.submit_job(
+            user_id=user_id,
+            chat_id=chat_id,
+            username=creds.username,
+            password=creds.password,
+            totp_secret=creds.totp_secret,
+            callback=on_job_completed,
+        )
+
+        item: Dict[str, Any] = {
+            "username": creds.username,
+            "status": result_code,
+            "job_id": job.job_id if job else None,
+            "position": job.position if job else None,
+        }
+
+        if result_code == "STARTED":
+            started_count += 1
+        elif result_code == "QUEUED":
+            queued_count += 1
+        else:
+            skipped_count += 1
+            item["reason"] = result_code
+
+        account_results.append(item)
+
+    summary_text = msg_mass_fix_summary(
+        total=len(accounts),
+        started=started_count,
+        queued=queued_count,
+        skipped=skipped_count,
+        account_items=account_results,
+    )
+
+    if reply_to_message:
+        await reply_to_message.reply_text(summary_text, reply_markup=kb_main_reply_keyboard())
+    else:
+        await context.bot.send_message(chat_id=chat_id, text=summary_text, reply_markup=kb_main_reply_keyboard())
+
+
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Parse 3-line credentials message and handle quick reply keyboard buttons."""
+    """Parse credentials message and handle quick reply keyboard buttons."""
     if not await _check_sub(update, context):
         return
 
@@ -1018,6 +1174,21 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         free_rem = get_free_trials_remaining(user_id) if not is_pro_user(user_id) else None
         await update.effective_message.reply_text(
             msg_ad_account_prompt(free_remaining=free_rem),
+            reply_markup=kb_main_reply_keyboard(),
+        )
+        return
+
+    if clean_text in ("⚡ mass fix", "mass fix", "⚡ mass fix (multi accounts)", "mass fix (multi accounts)"):
+        if not is_ultimate_user(user_id):
+            await update.effective_message.reply_text(
+                msg_mass_fix_ultimate_required(),
+                reply_markup=kb_contact_admin(),
+            )
+            return
+        context.user_data["automation_section"] = "mass_fix"
+        await update.effective_message.reply_text(
+            msg_mass_fix_prompt(),
+            parse_mode="Markdown",
             reply_markup=kb_main_reply_keyboard(),
         )
         return
@@ -1060,11 +1231,80 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         )
         return
 
-    # 2. Parse 3-line credentials format
+    # 2. Parse credentials input (single or multi account)
+    section = context.user_data.get("automation_section")
     raw_lines = text.splitlines()
     lines = [line.strip() for line in raw_lines if line.strip()]
 
-    # Validate exact 3-line input format
+    # Check if input represents multiple accounts or if in Mass Fix mode
+    is_multi_input = (
+        section == "mass_fix"
+        or len(lines) > 3
+        or ("\n\n" in text and len([b for b in text.split("\n\n") if b.strip()]) > 1)
+    )
+
+    if is_multi_input:
+        if not is_ultimate_user(user_id):
+            await update.effective_message.reply_text(
+                msg_mass_fix_ultimate_required(),
+                reply_markup=kb_contact_admin(),
+            )
+            return
+
+        parsed_accounts, parse_errors = parse_multi_account_credentials(text)
+        if not parsed_accounts:
+            await update.effective_message.reply_text(
+                msg_mass_fix_invalid_format(parse_errors),
+                reply_markup=kb_main_reply_keyboard(),
+            )
+            return
+
+        if len(parsed_accounts) == 1 and section != "mass_fix":
+            # Single account received outside mass_fix section
+            single_acc = parsed_accounts[0]
+            if section == "ad_account":
+                await _start_ad_account_job(
+                    context=context,
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    username=single_acc.username,
+                    password=single_acc.password,
+                    totp_secret=single_acc.totp_secret,
+                    reply_to_message=update.effective_message,
+                )
+            elif section == "fb_add":
+                await _start_fb_add_job(
+                    context=context,
+                    user_id=user_id,
+                    chat_id=chat_id,
+                    username=single_acc.username,
+                    password=single_acc.password,
+                    totp_secret=single_acc.totp_secret,
+                    reply_to_message=update.effective_message,
+                )
+            else:
+                context.user_data["pending_credentials"] = {
+                    "username": single_acc.username,
+                    "password": single_acc.password,
+                    "totp_secret": single_acc.totp_secret,
+                }
+                await update.effective_message.reply_text(
+                    msg_ultimate_process_select(single_acc.username),
+                    reply_markup=kb_ultimate_process_select(),
+                )
+            return
+
+        # Start mass fix batch
+        await _start_mass_fix_batch(
+            context=context,
+            user_id=user_id,
+            chat_id=chat_id,
+            accounts=parsed_accounts,
+            reply_to_message=update.effective_message,
+        )
+        return
+
+    # Single 3-line format validation
     if len(lines) != 3:
         await update.effective_message.reply_text(
             msg_invalid_format(),
@@ -1074,8 +1314,31 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     username, password, totp_secret = lines[0], lines[1], lines[2]
 
-    # If Ultimate user (or owner), present inline process selection
+    # If Ultimate user (or owner), present process selection if not in specific section
     if is_ultimate_user(user_id):
+        if section == "ad_account":
+            await _start_ad_account_job(
+                context=context,
+                user_id=user_id,
+                chat_id=chat_id,
+                username=username,
+                password=password,
+                totp_secret=totp_secret,
+                reply_to_message=update.effective_message,
+            )
+            return
+        elif section == "fb_add":
+            await _start_fb_add_job(
+                context=context,
+                user_id=user_id,
+                chat_id=chat_id,
+                username=username,
+                password=password,
+                totp_secret=totp_secret,
+                reply_to_message=update.effective_message,
+            )
+            return
+
         context.user_data["pending_credentials"] = {
             "username": username,
             "password": password,
@@ -1088,7 +1351,6 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     # For non-ultimate users (Free Trial / Pro)
-    section = context.user_data.get("automation_section", "ad_account")
     if section == "fb_add":
         await update.effective_message.reply_text(
             msg_fb_add_ultimate_required(),
