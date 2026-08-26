@@ -142,24 +142,38 @@ python main.py
    - Save the record into your local history!
    - Log out and clear Meta/Instagram website data from the separate automation profile
 
-### Multi-Tier Plan Management (Pro & Ultimate)
+### Multi-Tier Plan & Free Trial Management
 
-The configured bot owner can grant or revoke Pro and Ultimate plans with optional auto-expiry durations (in hours):
+Every user starts with a **Free Trial of 3 successful Ad Account creations**:
+- **🆓 Free Trial**: New users can create up to **3 Ad Accounts successfully for free**. Once 3 successful creations are reached, the user must buy / upgrade to Pro or Ultimate.
+- **⭐ Pro Plan**: 1 automation at a time (1-by-1). Queuing is disabled (must wait for active job to finish before sending the next account).
+- **👑 Ultimate Plan**: 2 automations simultaneously in parallel + Unlimited Queuing (no limit on queue length) + Billing Details Screenshot Evidence + Exclusive Access to **FB Add**.
+
+### 🔗 FB Add Feature (Ultimate & Admin Only)
+
+The **FB Add** feature connects a Facebook Ad Account to Instagram via the Instagram post Boost interface:
+1. **Selection**: Choose "🔗 FB Add" from the `/start` menu (exclusive to Ultimate users and Owner/Admin).
+2. **Serial Queue**: Executes serially on a dedicated single-worker queue with an isolated browser profile (`data/fb-add-profile`).
+3. **Facebook Session Persistence**: Uses `FB_ADD_FACEBOOK_USERNAME` and `FB_ADD_FACEBOOK_PASSWORD` on first run to establish Facebook session (`c_user` cookie), then reuses the session indefinitely without re-logging in.
+4. **Instagram Isolation**: Strict domain-filtered cookie clear (`(^|\.)instagram\.com$`) and CDP storage cleanup after every job ensures Facebook data is never deleted.
+5. **Boost Post Automation**: Navigates to `@username`, discovers latest post (`/p/`, `/reel/`, `/tv/`), clicks Boost Post, completes the "Use a Facebook ad account for Instagram ads" dialog, and clicks "Continue as" in the authorization window.
+
+The configured bot owner can grant, revoke, or reset plans and trials:
 
 ```text
 /addpro <user_id> [hours]       # Grant Pro plan (e.g. /addpro 123456789 12)
 /addultimate <user_id> [hours]  # Grant Ultimate plan (e.g. /addultimate 74839023 24)
-/removepro <user_id>            # Revoke plan
-/removeultimate <user_id>       # Revoke plan
-/plan or /myplan                # Check active plan, benefits & expiry
+/removepro <user_id>            # Revoke Pro plan
+/removeultimate <user_id>       # Revoke Ultimate plan
+/resetfree <user_id>            # Reset a user's free trial count to 0
+/plan or /myplan                # Check active plan / free trial status & remaining creations
 ```
 
-- **⭐ Pro Plan**: 1 automation at a time (1-by-1). Queuing is disabled (must wait for active job to finish before sending the next account).
-- **👑 Ultimate Plan**: 2 automations simultaneously in parallel + Unlimited Queuing (no limit on queue length).
 - **⏱ Auto-Expiry**: When hours are specified (e.g. `12` or `24`), the plan automatically expires after the elapsed time.
 - **🎉 Automatic Congratulations DM**: When a plan is granted, the user receives an instant congratulation notification detailing their plan benefits and instructions.
+- **🛡️ Meta Login Auto-Close**: If an automation gets stuck or encounters an issue during Meta login (`OPEN_META`, `META_AUTH`, `ACCOUNT_SELECTION`), it automatically times out, closes the Chrome browser cleanly, and releases the worker slot.
 
-Users without an active plan cannot run automations. They receive a **Contact Admin** button using `ADMIN_CONTACT_URL`.
+Users who exhaust their 3 free trial creations receive a **Contact Admin** button using `ADMIN_CONTACT_URL`.
 
 ---
 
@@ -174,6 +188,12 @@ Users without an active plan cannot run automations. They receive a **Contact Ad
 | `CHROME_CHANNEL` | `chrome` | Browser channel (`chrome` or `chromium`) |
 | `HEADLESS` | `false` | Run browser visibly (keep false) |
 | `DRY_RUN` | `false` | Navigates & fills form, skips final Create button |
+| `FB_ADD_FACEBOOK_USERNAME` | | Facebook username for FB Add |
+| `FB_ADD_FACEBOOK_PASSWORD` | | Facebook password for FB Add |
+| `FB_ADD_FACEBOOK_2FA_KEY` | | Facebook 2FA Base32 key for FB Add |
+| `FB_ADD_PROFILE_DIR` | `data/fb-add-profile` | Dedicated persistent profile for FB Add |
+| `FB_ADD_POPUP_TIMEOUT_SECONDS` | `20` | Timeout waiting for FB Add boost dialog |
+| `FB_ADD_PROCESS_TIMEOUT_SECONDS` | `120` | Timeout waiting for FB Add process to complete |
 
 ---
 

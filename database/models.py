@@ -81,6 +81,7 @@ class TelegramUser(Base):
     first_name = Column(String(150), nullable=True)
     last_name = Column(String(150), nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
+    free_success_count = Column(Integer, default=0, nullable=False)
     joined_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     last_active_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -92,6 +93,7 @@ class TelegramUser(Base):
             "first_name": self.first_name,
             "last_name": self.last_name,
             "is_active": self.is_active,
+            "free_success_count": self.free_success_count,
             "joined_at": self.joined_at.strftime("%Y-%m-%d %H:%M:%S") if self.joined_at else "",
             "last_active_at": self.last_active_at.strftime("%Y-%m-%d %H:%M:%S") if self.last_active_at else "",
         }

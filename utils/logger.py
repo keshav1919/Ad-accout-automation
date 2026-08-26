@@ -37,6 +37,13 @@ def sanitize_text(text: str) -> str:
     bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if bot_token and len(bot_token) > 5 and bot_token in sanitized:
         sanitized = sanitized.replace(bot_token, "[REDACTED_BOT_TOKEN]")
+    # Redact FB Add credentials if set
+    fb_pass = os.getenv("FB_ADD_FACEBOOK_PASSWORD", "").strip()
+    if fb_pass and len(fb_pass) > 2 and fb_pass in sanitized:
+        sanitized = sanitized.replace(fb_pass, "[REDACTED_FB_PASSWORD]")
+    fb_2fa = os.getenv("FB_ADD_FACEBOOK_2FA_KEY", "").strip()
+    if fb_2fa and len(fb_2fa) > 5 and fb_2fa in sanitized:
+        sanitized = sanitized.replace(fb_2fa, "[REDACTED_FB_2FA]")
     for pattern in SENSITIVE_PATTERNS:
         sanitized = pattern.sub(r'[REDACTED]', sanitized)
     return sanitized

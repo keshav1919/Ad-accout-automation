@@ -356,8 +356,8 @@ async def test_start_and_help_handlers():
     mock_context = MagicMock()
 
     await start_command(mock_update, mock_context)
-    mock_msg.reply_text.assert_called_once()
-    assert "Welcome" in mock_msg.reply_text.call_args[0][0]
+    assert mock_msg.reply_text.call_count >= 1
+    assert "Welcome" in mock_msg.reply_text.call_args_list[0][0][0]
 
     mock_msg.reply_text.reset_mock()
     await help_command(mock_update, mock_context)

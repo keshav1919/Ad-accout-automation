@@ -202,8 +202,8 @@ class AutomationEngine:
         if self._task:
             await self._task
 
-    async def _handle_security_wait(self, page: Page, challenge_name: str):
-        """Pause execution loop when security challenge/2FA is encountered until user resolves it."""
+    async def _handle_security_wait(self, page: Page, challenge_name: str, timeout_seconds: float = 60.0):
+        """Pause execution loop when security challenge/2FA is encountered until user resolves it or timeout occurs."""
         self.set_state(
             AutomationState.MANUAL_ACTION_REQUIRED, 
             f"⚠️ Manual Meta verification required in Chrome: {challenge_name}. Please complete it in the opened Chrome window."
@@ -213,7 +213,10 @@ class AutomationEngine:
         if self.stop_on_manual_action:
             raise PermissionError(f"Manual Meta verification required: {challenge_name}")
 
+        start_time = asyncio.get_running_loop().time()
         while self.is_running and not self._stop_event.is_set():
+            if asyncio.get_running_loop().time() - start_time > timeout_seconds:
+                raise TimeoutError(f"Timed out waiting for manual Meta verification ({challenge_name}) after {int(timeout_seconds)}s.")
             await asyncio.sleep(3)
             is_sec, _ = await check_security_challenge(page)
             if not is_sec:
@@ -278,37 +281,45 @@ class AutomationEngine:
             if self._stop_event.is_set():
                 return
 
-            # STEP 2: Open Meta Business Suite
-            self.set_state(AutomationState.OPEN_META)
-            if not await execute_step_with_retry(
-                "OPEN_META",
-                page,
-                lambda: open_meta_business_suite(page),
-                max_retries=2,
-                delay_between_retries=0.5,
-                # The current page can still be Instagram's successful 2FA page.
-                # Navigate first, then inspect the actual Meta page below.
-                check_security_before=False,
-            ):
-                raise RuntimeError("Could not open Meta Business Suite.")
+            # STEPS 2-4: Meta Login Sequence with Timeout
+            meta_login_timeout = float(os.getenv("META_LOGIN_TIMEOUT_SECONDS", "60").strip() or 60)
 
-            # Check for security challenge
-            is_sec, chal = await check_security_challenge(page)
-            if is_sec:
-                await self._handle_security_wait(page, chal)
+            async def _run_meta_login_stages():
+                # STEP 2: Open Meta Business Suite
+                self.set_state(AutomationState.OPEN_META)
+                if not await execute_step_with_retry(
+                    "OPEN_META",
+                    page,
+                    lambda: open_meta_business_suite(page),
+                    max_retries=2,
+                    delay_between_retries=0.5,
+                    check_security_before=False,
+                ):
+                    raise RuntimeError("Could not open Meta Business Suite.")
 
-            # STEP 3: Handle Meta Login / Continue with Instagram
-            self.set_state(AutomationState.META_AUTH)
-            auth_ok, chal = await handle_meta_authentication(page, self.instagram_username)
-            if chal:
-                await self._handle_security_wait(page, chal)
-            elif not auth_ok:
-                raise RuntimeError("Instagram-only Meta login button was not found.")
+                # Check for security challenge
+                is_sec, chal = await check_security_challenge(page)
+                if is_sec:
+                    await self._handle_security_wait(page, chal)
 
-            # STEP 4: Account Selection
-            self.set_state(AutomationState.ACCOUNT_SELECTION)
-            if not await handle_account_selection(page, self.instagram_username):
-                raise RuntimeError("Could not confirm the Instagram account login.")
+                # STEP 3: Handle Meta Login / Continue with Instagram
+                self.set_state(AutomationState.META_AUTH)
+                auth_ok, chal = await handle_meta_authentication(page, self.instagram_username)
+                if chal:
+                    await self._handle_security_wait(page, chal)
+                elif not auth_ok:
+                    raise RuntimeError("Instagram-only Meta login button was not found.")
+
+                # STEP 4: Account Selection
+                self.set_state(AutomationState.ACCOUNT_SELECTION)
+                if not await handle_account_selection(page, self.instagram_username):
+                    raise RuntimeError("Could not confirm the Instagram account login.")
+
+            try:
+                await asyncio.wait_for(_run_meta_login_stages(), timeout=meta_login_timeout)
+            except asyncio.TimeoutError:
+                log_event("error", f"Meta login stuck/timed out after {int(meta_login_timeout)}s.", step="META_AUTH")
+                raise TimeoutError(f"Stuck at Meta login: timed out after {int(meta_login_timeout)}s.")
 
             # STEP 5: Read the active portfolio without clicking generic setup controls.
             self.set_state(AutomationState.BUSINESS_SETUP)
@@ -452,11 +463,15 @@ class AutomationEngine:
                         "Browser cleanup deferred until terminal evidence delivery completes.",
                         step="ENGINE",
                     )
-                elif page is not None and should_logout:
-                    await self.browser_session.clear_automation_session(page, show_login=False)
+                elif page is not None and (should_logout or not self.defer_browser_cleanup):
+                    try:
+                        await self.browser_session.clear_automation_session(page, show_login=False)
+                    except Exception:
+                        pass
                     await self.browser_session.close()
                     self.instagram_logged_in = False
-                    self.step_detail = f"{self.step_detail} Automation browser closed and session cleared."
+                    if should_logout:
+                        self.step_detail = f"{self.step_detail} Automation browser closed and session cleared."
                 elif self.instagram_logged_in:
                     log_event(
                         "warning",

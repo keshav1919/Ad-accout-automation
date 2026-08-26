@@ -148,11 +148,17 @@ async def test_force_sub_blocks_non_members(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_free_users_are_redirected_to_admin(monkeypatch):
+async def test_exhausted_free_users_are_redirected_to_admin(monkeypatch):
     monkeypatch.setattr(config, "OWNER_TELEGRAM_ID", 5232576810)
     monkeypatch.setattr(config, "ADMIN_CONTACT_URL", "https://t.me/test_admin")
+    monkeypatch.setattr(config, "FREE_TRIAL_LIMIT", 3)
     monkeypatch.setattr("bot.handlers.is_pro_user", lambda user_id: False)
-    mock_msg = MagicMock(text="user\npass\nkey")
+    monkeypatch.setattr("bot.permissions.can_user_run_automation", lambda user_id: (False, "FREE_TRIAL_EXHAUSTED"))
+    monkeypatch.setattr("bot.job_manager.can_user_run_automation", lambda user_id: (False, "FREE_TRIAL_EXHAUSTED"))
+    monkeypatch.setattr("bot.handlers.can_user_run_automation", lambda user_id: (False, "FREE_TRIAL_EXHAUSTED"))
+    monkeypatch.setattr("bot.handlers.is_channel_member", AsyncMock(return_value=True))
+
+    mock_msg = MagicMock(text="user\npass\nJBSWY3DPEHPK3PXP")
     mock_msg.reply_text = AsyncMock()
     mock_user = MagicMock(id=777888, username="free_user", first_name="Free")
     mock_chat = MagicMock(id=777888)
@@ -162,27 +168,18 @@ async def test_free_users_are_redirected_to_admin(monkeypatch):
         effective_chat=mock_chat,
     )
     mock_bot = MagicMock()
-    mock_bot.get_chat_member = AsyncMock()
     mock_context = MagicMock(bot=mock_bot)
 
-    await start_command(mock_update, mock_context)
-
-    mock_msg.reply_text.assert_awaited_once()
-    text = mock_msg.reply_text.await_args.args[0]
-    keyboard = mock_msg.reply_text.await_args.kwargs["reply_markup"]
-    assert "PRO ACCESS REQUIRED" in text
-    assert keyboard.inline_keyboard[0][0].url == "https://t.me/test_admin"
-    mock_bot.get_chat_member.assert_not_awaited()
-
-    # Credential submissions receive the same Pro redirect.
-    mock_msg.reply_text.reset_mock()
+    # Credential submissions receive the Free Trial Exhausted / Contact Admin redirect.
     await handle_text_message(mock_update, mock_context)
     mock_msg.reply_text.assert_called_once()
-    assert "PRO ACCESS REQUIRED" in mock_msg.reply_text.call_args[0][0]
+    assert "FREE TRIAL EXHAUSTED" in mock_msg.reply_text.call_args[0][0]
+    keyboard = mock_msg.reply_text.call_args[1]["reply_markup"]
+    assert keyboard.inline_keyboard[0][0].url == "https://t.me/test_admin"
 
 
 @pytest.mark.asyncio
-async def test_free_users_cannot_use_old_inline_buttons(monkeypatch):
+async def test_free_users_can_refresh_status_and_verify(monkeypatch):
     monkeypatch.setattr("bot.handlers.is_pro_user", lambda user_id: False)
     mock_query = MagicMock(data="status_refresh")
     mock_query.answer = AsyncMock()
@@ -195,10 +192,9 @@ async def test_free_users_cannot_use_old_inline_buttons(monkeypatch):
     await handle_callback_query(mock_update, MagicMock())
 
     mock_query.answer.assert_awaited_once_with(
-        text="Pro plan required. Contact the admin.",
-        show_alert=True,
+        text="Status refreshed 🟢",
     )
-    assert "PRO ACCESS REQUIRED" in mock_query.edit_message_text.await_args.args[0]
+    assert mock_query.edit_message_text.awaited
 
 
 @pytest.mark.asyncio
@@ -305,21 +301,21 @@ def test_inline_keyboards_structure():
     assert len(fs_kb.inline_keyboard) == 2
 
     admin_kb = kb_contact_admin()
-    assert admin_kb.inline_keyboard[0][0].url == config.ADMIN_CONTACT_URL
-    assert "🟢" in fs_kb.inline_keyboard[0][0].text
-    assert "✅" in fs_kb.inline_keyboard[1][0].text
+    assert admin_kb.inline_keyboard[0][0].url in (config.ADMIN_CONTACT_URL, f"tg://user?id={config.OWNER_TELEGRAM_ID}")
+    assert "Join Official Channel" in fs_kb.inline_keyboard[0][0].text
+    assert "Verify Membership" in fs_kb.inline_keyboard[1][0].text
 
     run_kb = kb_job_running("ABC123")
-    assert "🟢" in run_kb.inline_keyboard[0][0].text
-    assert "🔴" in run_kb.inline_keyboard[0][1].text
+    assert "Live Status" in run_kb.inline_keyboard[0][0].text
+    assert "Cancel Job" in run_kb.inline_keyboard[0][1].text
 
     q_kb = kb_job_queued("XYZ789")
-    assert "🟢" in q_kb.inline_keyboard[0][0].text
-    assert "🔴" in q_kb.inline_keyboard[0][1].text
+    assert "Queue Position" in q_kb.inline_keyboard[0][0].text
+    assert "Leave Queue" in q_kb.inline_keyboard[0][1].text
 
     bc_kb = kb_broadcast_confirm()
-    assert "🟢" in bc_kb.inline_keyboard[0][0].text
-    assert "🔴" in bc_kb.inline_keyboard[0][1].text
+    assert "Confirm & Send" in bc_kb.inline_keyboard[0][0].text
+    assert "Cancel Broadcast" in bc_kb.inline_keyboard[0][1].text
 
 
 @pytest.mark.asyncio

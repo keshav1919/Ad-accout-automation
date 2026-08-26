@@ -3,10 +3,15 @@ from typing import List, Optional, Dict, Any
 from bot.config import config
 
 
-def msg_welcome() -> str:
+def msg_welcome(free_remaining: Optional[int] = None) -> str:
+    trial_str = f"🎁 Free Trial: {free_remaining} free creation(s) remaining\n\n" if free_remaining is not None else ""
     return (
-        "\U0001f44b Welcome to Legend Fb Fix Bot!\n\n"
-        "Send account details in exactly 3 lines:\n\n"
+        "👋 Welcome to Legend Fb Fix Bot!\n\n"
+        f"{trial_str}"
+        "Select an automation section below:\n"
+        "• 📊 Ad Account Automation\n"
+        "• 🔗 FB Add (Ultimate only)\n\n"
+        "Or send account details directly in exactly 3 lines:\n\n"
         "username\n"
         "password\n"
         "2fa_key\n\n"
@@ -20,7 +25,7 @@ def msg_welcome() -> str:
 
 def msg_help() -> str:
     return (
-        "\U0001f4d6 How to Use:\n\n"
+        "📖 How to Use:\n\n"
         "Send a single message with exactly 3 lines:\n\n"
         "username\n"
         "password\n"
@@ -31,8 +36,9 @@ def msg_help() -> str:
         "/cancel [job_id] - Cancel running/queued job\n"
         "/help - View help information\n\n"
         "⭐ Plans:\n"
-        "• Pro Plan: 1 task at a time (1-by-1)\n"
-        "• Ultimate Plan: 2 tasks in parallel + Unlimited Queuing"
+        "• 🆓 Free Trial: 3 successful Ad Account creations free!\n"
+        "• ⭐ Pro Plan: 1 task at a time (1-by-1)\n"
+        "• 👑 Ultimate Plan: 2 tasks in parallel + Unlimited Queuing"
     )
 
 
@@ -108,7 +114,9 @@ def msg_job_success(
     ad_account_name: str,
     password: Optional[str] = None,
     totp_secret: Optional[str] = None,
+    free_trial_info: Optional[str] = None,
 ) -> str:
+    trial_footer = f"\n\n{free_trial_info}" if free_trial_info else ""
     if config.RETURN_CREDENTIALS_IN_SUCCESS and password:
         return (
             "==================\n"
@@ -119,6 +127,7 @@ def msg_job_success(
             f"2FA Key: {totp_secret or 'N/A'}\n"
             f"Ad Account ID: {ad_account_id}\n"
             f"Ad Account Name: {ad_account_name}"
+            f"{trial_footer}"
         )
     else:
         return (
@@ -128,6 +137,7 @@ def msg_job_success(
             f"Username: {username}\n"
             f"Ad Account ID: {ad_account_id}\n"
             f"Ad Account Name: {ad_account_name}"
+            f"{trial_footer}"
         )
 
 
@@ -253,7 +263,21 @@ def msg_plan_congratulations(
     )
 
 
-def msg_user_plan_info(plan_info: Optional[Dict[str, Any]], is_owner_user: bool = False) -> str:
+def msg_free_trial_exhausted(used: int = 3, max_trials: int = 3) -> str:
+    return (
+        "🔒 FREE TRIAL EXHAUSTED\n\n"
+        f"You have used all {max_trials} free trial Ad Account creations.\n\n"
+        "To continue creating Ad Accounts, please purchase a Pro or Ultimate plan.\n"
+        "Contact the admin below to activate your plan."
+    )
+
+
+def msg_user_plan_info(
+    plan_info: Optional[Dict[str, Any]],
+    is_owner_user: bool = False,
+    free_used: int = 0,
+    free_limit: int = 3,
+) -> str:
     if is_owner_user:
         return (
             "👑 *YOUR PLAN: OWNER / ULTIMATE (LIFETIME)*\n\n"
@@ -262,10 +286,19 @@ def msg_user_plan_info(plan_info: Optional[Dict[str, Any]], is_owner_user: bool 
             "• Status: Active ♾️"
         )
     if not plan_info or not plan_info.get("is_active"):
+        remaining = max(0, free_limit - free_used)
+        if remaining > 0:
+            status_line = f"Active ({remaining} free trials left) 🟢"
+        else:
+            status_line = "Expired (0 remaining - Upgrade required) 🔒"
         return (
-            "🔒 *YOUR PLAN: FREE*\n\n"
-            "You do not have an active plan.\n"
-            "Contact the admin to activate Pro or Ultimate plan."
+            "🆓 *YOUR PLAN: FREE TRIAL*\n\n"
+            f"• Free Ad Accounts: {free_used}/{free_limit} Used\n"
+            f"• Free Trials Remaining: {remaining}\n"
+            f"• Parallel Tasks: 1 at a time (1-by-1)\n"
+            f"• Queuing: Disabled\n"
+            f"• Status: {status_line}\n\n"
+            "Contact the admin to upgrade to Pro or Ultimate plan."
         )
 
     plan_type = plan_info.get("plan_type", "PRO").upper()
@@ -329,23 +362,26 @@ def msg_analytics_report(stats: Dict[str, Any]) -> str:
 
 
 # ==============================================================================
-# Green (🟢 / ✅) and Red (🔴 / ❌) Inline Keyboards
+# Styled Inline Keyboards with Native Background Colors
 # ==============================================================================
 def kb_force_sub():
     """Inline keyboard for channel membership verification."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
     keyboard = [
-        [InlineKeyboardButton("🟢 Join Official Channel ↗️", url=config.REQUIRED_CHANNEL_LINK)],
-        [InlineKeyboardButton("✅ Check / Verify Membership", callback_data="verify_membership")],
+        [InlineKeyboardButton("📢 Join Official Channel ↗️", url=config.REQUIRED_CHANNEL_LINK, style=KeyboardButtonStyle.PRIMARY)],
+        [InlineKeyboardButton("⚡ Verify Membership", callback_data="verify_membership", style=KeyboardButtonStyle.SUCCESS)],
     ]
     return InlineKeyboardMarkup(keyboard)
 
 
 def kb_contact_admin():
-    """Inline keyboard that directs free users to the configured admin."""
+    """Inline keyboard that directs free users to the configured admin DM to upgrade."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
+    admin_url = config.ADMIN_CONTACT_URL or f"tg://user?id={config.OWNER_TELEGRAM_ID}"
     keyboard = [
-        [InlineKeyboardButton("Contact Admin", url=config.ADMIN_CONTACT_URL)],
+        [InlineKeyboardButton("👑 Contact Admin to Upgrade ↗️", url=admin_url, style=KeyboardButtonStyle.PRIMARY)],
     ]
     return InlineKeyboardMarkup(keyboard)
 
@@ -353,10 +389,11 @@ def kb_contact_admin():
 def kb_job_running(job_id: str):
     """Inline keyboard for active running job."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
     keyboard = [
         [
-            InlineKeyboardButton("🟢 Live Status", callback_data="status_refresh"),
-            InlineKeyboardButton("🔴 Cancel Job", callback_data=f"cancel_job:{job_id}"),
+            InlineKeyboardButton("📊 Live Status", callback_data="status_refresh", style=KeyboardButtonStyle.PRIMARY),
+            InlineKeyboardButton("⏹️ Cancel Job", callback_data=f"cancel_job:{job_id}", style=KeyboardButtonStyle.DANGER),
         ]
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -365,10 +402,11 @@ def kb_job_running(job_id: str):
 def kb_job_queued(job_id: str):
     """Inline keyboard for queued job."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
     keyboard = [
         [
-            InlineKeyboardButton("🟢 Queue Position", callback_data="status_refresh"),
-            InlineKeyboardButton("🔴 Leave Queue", callback_data=f"cancel_job:{job_id}"),
+            InlineKeyboardButton("⏳ Queue Position", callback_data="status_refresh", style=KeyboardButtonStyle.PRIMARY),
+            InlineKeyboardButton("🚪 Leave Queue", callback_data=f"cancel_job:{job_id}", style=KeyboardButtonStyle.DANGER),
         ]
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -377,10 +415,11 @@ def kb_job_queued(job_id: str):
 def kb_status_controls():
     """Inline keyboard for /status command."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
     keyboard = [
         [
-            InlineKeyboardButton("🟢 Refresh Status", callback_data="status_refresh"),
-            InlineKeyboardButton("🔴 Cancel Active Jobs", callback_data="cancel_my_jobs"),
+            InlineKeyboardButton("🔄 Refresh Status", callback_data="status_refresh", style=KeyboardButtonStyle.PRIMARY),
+            InlineKeyboardButton("⏹️ Cancel Active Jobs", callback_data="cancel_my_jobs", style=KeyboardButtonStyle.DANGER),
         ]
     ]
     return InlineKeyboardMarkup(keyboard)
@@ -389,10 +428,162 @@ def kb_status_controls():
 def kb_broadcast_confirm():
     """Inline keyboard for broadcast confirmation."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
     keyboard = [
         [
-            InlineKeyboardButton("🟢 Confirm & Send Broadcast", callback_data="broadcast_confirm"),
-            InlineKeyboardButton("🔴 Cancel Broadcast", callback_data="broadcast_cancel"),
+            InlineKeyboardButton("🚀 Confirm & Send", callback_data="broadcast_confirm", style=KeyboardButtonStyle.SUCCESS),
+            InlineKeyboardButton("❌ Cancel Broadcast", callback_data="broadcast_cancel", style=KeyboardButtonStyle.DANGER),
         ]
     ]
     return InlineKeyboardMarkup(keyboard)
+
+
+def kb_start_sections():
+    """Inline keyboard for /start menu with section selection."""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
+    keyboard = [
+        [InlineKeyboardButton("📊 Ad Account Automation", callback_data="select_ad_account", style=KeyboardButtonStyle.SUCCESS)],
+        [InlineKeyboardButton("🔗 FB Add (Connect FB)", callback_data="select_fb_add", style=KeyboardButtonStyle.PRIMARY)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def kb_ultimate_process_select():
+    """Inline keyboard for Ultimate users to pick automation type upon sending credentials."""
+    from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+    from telegram.constants import KeyboardButtonStyle
+    keyboard = [
+        [InlineKeyboardButton("📊 Create Ad Account", callback_data="start_proc_ad_account", style=KeyboardButtonStyle.SUCCESS)],
+        [InlineKeyboardButton("🔗 FB Add (Connect FB)", callback_data="start_proc_fb_add", style=KeyboardButtonStyle.PRIMARY)],
+        [InlineKeyboardButton("❌ Cancel", callback_data="cancel_proc_selection", style=KeyboardButtonStyle.DANGER)],
+    ]
+    return InlineKeyboardMarkup(keyboard)
+
+
+def kb_main_reply_keyboard():
+    """Reply Keyboard with 4-circle dot box support to open and close."""
+    from telegram import KeyboardButton, ReplyKeyboardMarkup
+    keyboard = [
+        [
+            KeyboardButton("📊 Ad Account Automation"),
+            KeyboardButton("🔗 FB Add"),
+        ],
+        [
+            KeyboardButton("👑 My Plan"),
+            KeyboardButton("📊 Job Status"),
+        ],
+        [
+            KeyboardButton("📖 Help"),
+            KeyboardButton("⚡ Server Status"),
+        ],
+        [
+            KeyboardButton("❌ Close Menu"),
+        ],
+    ]
+    return ReplyKeyboardMarkup(
+        keyboard,
+        resize_keyboard=True,
+        is_persistent=False,
+        one_time_keyboard=False,
+    )
+
+
+def msg_ultimate_process_select(username: str) -> str:
+    """Prompt Ultimate user to choose which automation process to start."""
+    return (
+        "👑 ULTIMATE AUTOMATION PANEL\n\n"
+        f"👤 Account: @{username}\n\n"
+        "Please choose which automation process to start:"
+    )
+
+
+def msg_fb_add_prompt() -> str:
+    """Prompt for FB Add Instagram credentials."""
+    return (
+        "🔗 FB ADD AUTOMATION\n\n"
+        "Send your Instagram credentials in exactly 3 lines:\n\n"
+        "username\n"
+        "password\n"
+        "2fa_key\n\n"
+        "Facebook account will be connected to your Instagram post automatically."
+    )
+
+
+def msg_ad_account_prompt(free_remaining: Optional[int] = None) -> str:
+    """Prompt for Ad Account Automation Instagram credentials."""
+    trial_str = f"🎁 Free Trial: {free_remaining} free creation(s) remaining\n\n" if free_remaining is not None else ""
+    return (
+        "📊 AD ACCOUNT AUTOMATION\n\n"
+        f"{trial_str}"
+        "Send account details in exactly 3 lines:\n\n"
+        "username\n"
+        "password\n"
+        "2fa_key\n\n"
+        "Automation will create and configure a Meta Ad Account for your profile."
+    )
+
+
+def msg_fb_add_ultimate_required() -> str:
+    """Access denied message when a non-Ultimate user tries to use FB Add."""
+    return (
+        "🔒 ULTIMATE PLAN REQUIRED\n\n"
+        "✨ The FB Add (Connect FB) feature is exclusive to Ultimate Plan users.\n\n"
+        "💎 Upgrade to Ultimate Plan for:\n"
+        "• Automatic Facebook Session Connection\n"
+        "• Dedicated Serial Worker Queue\n"
+        "• Priority Processing & Instant Execution\n"
+        "• Full Access to All Bot Automations\n\n"
+        "👇 Tap below to contact Admin in DM and upgrade your plan:"
+    )
+
+
+def msg_fb_add_success(username: str, job_id: str) -> str:
+    """Successful completion message for FB Add."""
+    return (
+        "✅ FB ADD COMPLETED\n\n"
+        f"Instagram: @{username}\n"
+        f"Job: #{job_id}\n"
+        "Facebook ad account was added successfully."
+    )
+
+
+def msg_fb_add_missing_popup(username: str, job_id: str) -> str:
+    """Failure message when Boost Post did not open the required popup."""
+    return (
+        "❌ FAILED TO ADD FB\n\n"
+        f"Instagram: @{username}\n"
+        f"Job: #{job_id}\n"
+        "Reason: Boost Post did not open the required popup."
+    )
+
+
+def msg_fb_add_failed(username: str, job_id: str, reason: str) -> str:
+    """General failure message for FB Add."""
+    return (
+        "❌ FB ADD FAILED\n\n"
+        f"Instagram: @{username}\n"
+        f"Job: #{job_id}\n"
+        f"Reason: {reason}"
+    )
+
+
+def msg_fb_add_started(username: str, job_id: str) -> str:
+    """Started message for FB Add."""
+    return (
+        f"🚀 FB Add Started\n\n"
+        f"Account: @{username}\n"
+        f"Job: #{job_id}\n"
+        f"Status: Running"
+    )
+
+
+def msg_fb_add_queued(username: str, job_id: str, position: int) -> str:
+    """Queued message for FB Add."""
+    return (
+        f"⏳ FB Add Queued\n\n"
+        f"Account: @{username}\n"
+        f"Job: #{job_id}\n"
+        f"Position: {position}\n\n"
+        f"FB Add operates as a serial queue and will start when the worker is free."
+    )

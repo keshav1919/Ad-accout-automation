@@ -86,21 +86,27 @@ This document details all implemented features, including Mandatory Channel Subs
 
 ---
 
-### D. Green & Red Inline Buttons Across the Bot
+### E. 3 Free Ad Account Trial for Free Users
+* **Feature Description**:
+  - Every new/free user is granted **3 free successful Ad Account creations**.
+  - Only `SUCCESS` completions consume free trials (security challenges, timeouts, or errors do NOT reduce trial count).
+  - Live trial usage is tracked in SQLite (`TelegramUser.free_success_count`).
+  - Upon reaching 3 successes, subsequent submissions are blocked with `msg_free_trial_exhausted` and a **Contact Admin** button.
+  - Bot Owner can reset any user's trial with `/resetfree <user_id>`.
 
-| Screen / Event | Green Button (`🟢` / `✅`) | Red Button (`🔴` / `❌`) |
-| :--- | :--- | :--- |
-| **Force Subscribe Prompt** | `[ 🟢 Join Official Channel ]` & `[ ✅ Check / Verify Membership ]` | — |
-| **Job Started (`🚀`)** | `[ 🟢 Live Status ]` | `[ 🔴 Cancel Job ]` |
-| **Job Queued (`⏳`)** | `[ 🟢 Queue Position ]` | `[ 🔴 Leave Queue ]` |
-| **Status View (`/status`)** | `[ 🟢 Refresh Status ]` | `[ 🔴 Cancel Active Jobs ]` |
-| **Broadcast Preview** | `[ 🟢 Confirm & Send Broadcast ]` | `[ 🔴 Cancel Broadcast ]` |
+---
+
+### F. Meta Login Auto-Close & Timeout Protection
+* **Feature Description**:
+  - If automation encounters a delay, hang, or security challenge during Meta login (`OPEN_META`, `META_AUTH`, `ACCOUNT_SELECTION`), a timeout automatically halts execution (`META_LOGIN_TIMEOUT_SECONDS = 60`).
+  - The automation Chrome browser is closed cleanly immediately.
+  - Temporary browser profile folders are deleted and worker slots are freed.
 
 ---
 
 ## 2. Test Verification Results
 
-All 61 tests passed with 100% success rate:
+All 133 tests passed with 100% success rate:
 ```text
 tests/test_ad_accounts.py (1 test) PASSED
 tests/test_batch.py (2 tests) PASSED

@@ -16,6 +16,7 @@ from browser.session import BrowserSession
 from bot.config import config
 from bot.permissions import (
     can_user_queue,
+    can_user_run_automation,
     get_user_max_parallel_jobs,
     is_owner,
     is_pro_user,
@@ -174,6 +175,11 @@ class JobManager:
         clean_user = username.strip().lstrip("@").lower()
         allow_queue = can_user_queue(user_id)
         max_user_jobs = get_user_max_parallel_jobs(user_id)
+
+        # Check user eligibility (Plan or Free Trial)
+        can_run, reason_code = can_user_run_automation(user_id)
+        if not can_run:
+            return None, reason_code
 
         # Validate TOTP format if provided
         clean_totp = normalize_totp_secret(totp_secret) if totp_secret else None
@@ -425,6 +431,11 @@ class JobManager:
                 and getattr(job.engine, "ad_account_creation_attempted", False)
                 and not getattr(job.engine, "dry_run", False)
             )
+            meta_login_or_earlier_failed = bool(
+                job.status in {"FAILED", "VERIFICATION_REQUIRED"}
+                and job.engine
+                and not getattr(job.engine, "ad_account_creation_attempted", False)
+            )
             instagram_login_failed = bool(
                 job.status in {"FAILED", "VERIFICATION_REQUIRED"}
                 and job.engine
@@ -445,17 +456,17 @@ class JobManager:
                         step="BILLING_EVIDENCE",
                     )
 
-            # A run that never completed Instagram login has no useful browser
-            # state to inspect. Close it immediately so it cannot remain open
+            # A run that never completed Instagram login or failed/stuck at Meta login
+            # has no useful browser state to inspect. Close it immediately so it cannot remain open
             # while the terminal notification is being sent.
             browser_closed = False
-            if job.session and instagram_login_failed:
+            if job.session and (instagram_login_failed or meta_login_or_earlier_failed):
                 try:
                     await job.session.close()
                     browser_closed = True
                     log_event(
                         "info",
-                        f"Job #{job.job_id} browser closed after unsuccessful Instagram login.",
+                        f"Job #{job.job_id} browser closed after unsuccessful login/setup.",
                         step="CHECK_INSTAGRAM",
                     )
                 except Exception as cleanup_exc:
@@ -474,13 +485,14 @@ class JobManager:
                     log_event("error", f"Callback error for job #{job.job_id}: {cb_err}")
 
             # A successful run closes after its notification. Ultimate creation
-            # failures close after evidence delivery. Instagram-login failures
+            # failures close after evidence delivery. Instagram-login and Meta-login failures
             # have already closed immediately above. Other earlier failures
             # retain the existing inspection behavior.
             clean_terminal_status = job.status in {"SUCCESS", "CANCELLED"}
             should_close = (
                 clean_terminal_status
                 or creation_result_for_ultimate
+                or meta_login_or_earlier_failed
                 or instagram_login_failed
             )
             if job.session and should_close:

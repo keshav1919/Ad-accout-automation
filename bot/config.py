@@ -35,6 +35,9 @@ class BotConfig:
     REQUIRED_CHANNEL_ID: int = int(os.getenv("REQUIRED_CHANNEL_ID", "-1004483464492").strip() or -1004483464492)
     REQUIRED_CHANNEL_LINK: str = os.getenv("REQUIRED_CHANNEL_LINK", "https://t.me/+IMLxlk2X0tIxNWVl").strip() or "https://t.me/+IMLxlk2X0tIxNWVl"
 
+    FREE_TRIAL_LIMIT: int = int(os.getenv("FREE_TRIAL_LIMIT", "3").strip() or 3)
+    META_LOGIN_TIMEOUT_SECONDS: int = int(os.getenv("META_LOGIN_TIMEOUT_SECONDS", "60").strip() or 60)
+
     RETURN_CREDENTIALS_IN_SUCCESS: bool = os.getenv("RETURN_CREDENTIALS_IN_SUCCESS", "false").lower() == "true"
     JOB_TIMEOUT_SECONDS: int = int(os.getenv("JOB_TIMEOUT_SECONDS", "300").strip() or 300)
 
@@ -44,6 +47,14 @@ class BotConfig:
     DEBUG: bool = os.getenv("DEBUG", "false").lower() == "true"
 
     PROFILES_DIR: Path = BASE_DIR / "data" / "profiles"
+
+    # FB Add Configuration
+    FB_ADD_FACEBOOK_USERNAME: str = os.getenv("FB_ADD_FACEBOOK_USERNAME", "").strip()
+    FB_ADD_FACEBOOK_PASSWORD: str = os.getenv("FB_ADD_FACEBOOK_PASSWORD", "").strip()
+    FB_ADD_FACEBOOK_2FA_KEY: str = os.getenv("FB_ADD_FACEBOOK_2FA_KEY", "").strip()
+    FB_ADD_PROFILE_DIR: Path = BASE_DIR / os.getenv("FB_ADD_PROFILE_DIR", "data/fb-add-profile").strip()
+    FB_ADD_POPUP_TIMEOUT_SECONDS: int = int(os.getenv("FB_ADD_POPUP_TIMEOUT_SECONDS", "20").strip() or 20)
+    FB_ADD_PROCESS_TIMEOUT_SECONDS: int = int(os.getenv("FB_ADD_PROCESS_TIMEOUT_SECONDS", "120").strip() or 120)
 
 
 config = BotConfig()

@@ -293,3 +293,79 @@ def get_existing_ad_account_for_instagram_user(username: str) -> Optional[AdAcco
         ).order_by(AdAccountHistory.created_at.desc()).first()
     finally:
         db.close()
+
+
+def get_user_free_success_count(user_id: int) -> int:
+    """Retrieve how many successful ad accounts a user has created on free trial."""
+    if user_id is None:
+        return 0
+    db: Session = next(get_db())
+    try:
+        user = db.query(TelegramUser).filter(TelegramUser.user_id == int(user_id)).first()
+        if user and user.free_success_count is not None:
+            return int(user.free_success_count)
+        return 0
+    finally:
+        db.close()
+
+
+def increment_user_free_success(user_id: int) -> int:
+    """Increment user's free success count by 1 and return the new total."""
+    if user_id is None:
+        return 0
+    db: Session = next(get_db())
+    try:
+        now = datetime.now(timezone.utc)
+        user = db.query(TelegramUser).filter(TelegramUser.user_id == int(user_id)).first()
+        if not user:
+            user = TelegramUser(
+                user_id=int(user_id),
+                is_active=True,
+                free_success_count=1,
+                joined_at=now,
+                last_active_at=now,
+            )
+            db.add(user)
+            new_count = 1
+        else:
+            current = int(user.free_success_count or 0)
+            new_count = current + 1
+            user.free_success_count = new_count
+            user.last_active_at = now
+
+        db.commit()
+        log_event("info", f"User {user_id} free ad account success count incremented to {new_count}.")
+        return new_count
+    except Exception as exc:
+        db.rollback()
+        log_event("error", f"Failed to increment free success count for user {user_id}: {exc}")
+        return 0
+    finally:
+        db.close()
+
+
+def reset_user_free_success(user_id: int) -> bool:
+    """Reset user's free success count back to 0 (Admin reset)."""
+    if user_id is None:
+        return False
+    db: Session = next(get_db())
+    try:
+        user = db.query(TelegramUser).filter(TelegramUser.user_id == int(user_id)).first()
+        if user:
+            user.free_success_count = 0
+            db.commit()
+            log_event("info", f"User {user_id} free success count reset to 0.")
+            return True
+        return False
+    except Exception as exc:
+        db.rollback()
+        log_event("error", f"Failed to reset free success count for user {user_id}: {exc}")
+        return False
+    finally:
+        db.close()
+
+
+def has_free_trials_left(user_id: int, limit: int = 3) -> bool:
+    """Check whether a user has free trial creations remaining."""
+    return get_user_free_success_count(user_id) < limit
+

@@ -16,6 +16,7 @@ from telegram.ext import (
 
 from bot.config import config
 from bot.job_manager import Job, job_manager
+from bot.fb_add_manager import FBAddJob, fb_add_manager
 from bot.messages import (
     msg_welcome,
     msg_help,
@@ -25,6 +26,7 @@ from bot.messages import (
     msg_account_already_has_ad_account,
     msg_user_limit_reached,
     msg_pro_no_queue,
+    msg_free_trial_exhausted,
     msg_job_started,
     msg_job_queued,
     msg_job_success,
@@ -39,12 +41,24 @@ from bot.messages import (
     msg_broadcast_preview,
     msg_broadcast_report,
     msg_analytics_report,
+    msg_fb_add_prompt,
+    msg_ad_account_prompt,
+    msg_fb_add_ultimate_required,
+    msg_fb_add_success,
+    msg_fb_add_missing_popup,
+    msg_fb_add_failed,
+    msg_fb_add_started,
+    msg_fb_add_queued,
+    msg_ultimate_process_select,
     kb_force_sub,
     kb_contact_admin,
     kb_job_running,
     kb_job_queued,
     kb_status_controls,
     kb_broadcast_confirm,
+    kb_start_sections,
+    kb_ultimate_process_select,
+    kb_main_reply_keyboard,
 )
 from bot.permissions import (
     is_owner,
@@ -54,6 +68,10 @@ from bot.permissions import (
     is_channel_member,
     get_user_max_parallel_jobs,
     can_user_queue,
+    can_user_run_automation,
+    has_free_trials_left,
+    get_free_trials_used,
+    get_free_trials_remaining,
 )
 from database.user_service import (
     register_or_update_user,
@@ -67,6 +85,9 @@ from database.user_service import (
     revoke_pro_access,
     revoke_ultimate_access,
     get_user_plan,
+    get_user_free_success_count,
+    increment_user_free_success,
+    reset_user_free_success,
     mark_user_blocked,
 )
 from utils.logger import log_event
@@ -102,14 +123,6 @@ async def _check_sub(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool
     if not user:
         return False
 
-    if not is_pro_user(user.id):
-        if update.effective_message:
-            await update.effective_message.reply_text(
-                msg_pro_required(),
-                reply_markup=kb_contact_admin(),
-            )
-        return False
-
     if is_owner(user.id):
         return True
 
@@ -125,11 +138,25 @@ async def _check_sub(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle /start command."""
+    """Handle /start command with section selection and persistent 4-dot bottom menu."""
     if not await _check_sub(update, context):
         return
-    if update.effective_message:
-        await update.effective_message.reply_text(msg_welcome())
+    if update.effective_message and update.effective_user:
+        user_id = update.effective_user.id
+        free_rem = get_free_trials_remaining(user_id) if not is_pro_user(user_id) else None
+        await update.effective_message.reply_text(
+            msg_welcome(free_remaining=free_rem),
+            reply_markup=kb_start_sections(),
+        )
+        await update.effective_message.reply_text(
+            "⚡ Quick navigation menu loaded below (tap the 🎛️ 4-dot icon to open/close):",
+            reply_markup=kb_main_reply_keyboard(),
+        )
+    elif update.effective_message:
+        await update.effective_message.reply_text(
+            msg_welcome(),
+            reply_markup=kb_start_sections(),
+        )
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -137,7 +164,10 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _check_sub(update, context):
         return
     if update.effective_message:
-        await update.effective_message.reply_text(msg_help())
+        await update.effective_message.reply_text(
+            msg_help(),
+            reply_markup=kb_main_reply_keyboard(),
+        )
 
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -193,7 +223,10 @@ async def server_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         cpu_percent=stats["cpu_percent"],
         uptime_str=stats["uptime_str"],
     )
-    await update.effective_message.reply_text(text)
+    await update.effective_message.reply_text(
+        text,
+        reply_markup=kb_main_reply_keyboard(),
+    )
 
 
 async def analytics_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -391,8 +424,38 @@ async def plan_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     is_owner_user = is_owner(user_id)
     plan_info = get_user_plan(user_id)
-    text = msg_user_plan_info(plan_info, is_owner_user=is_owner_user)
-    await update.effective_message.reply_text(text, parse_mode="Markdown")
+    free_used = get_free_trials_used(user_id)
+    text = msg_user_plan_info(
+        plan_info,
+        is_owner_user=is_owner_user,
+        free_used=free_used,
+        free_limit=config.FREE_TRIAL_LIMIT,
+    )
+    await update.effective_message.reply_text(
+        text,
+        parse_mode="Markdown",
+        reply_markup=kb_main_reply_keyboard(),
+    )
+
+
+async def resetfree_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Reset free trial usage count for a user (Owner only)."""
+    _track_user(update)
+    if not update.effective_user or not update.effective_message:
+        return
+    if not is_owner(update.effective_user.id):
+        return
+
+    target_user_id = _parse_target_user_id(context.args or [])
+    if target_user_id is None:
+        await update.effective_message.reply_text("Usage: /resetfree <user_id>")
+        return
+
+    reset_user_free_success(target_user_id)
+    await update.effective_message.reply_text(
+        f"✅ Free trial count reset to 0 for user `{target_user_id}`.",
+        parse_mode="Markdown",
+    )
 
 
 async def broadcast_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -456,17 +519,6 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
 
     user_id = update.effective_user.id
     data = query.data
-
-    if not is_pro_user(user_id):
-        await query.answer(text="Pro plan required. Contact the admin.", show_alert=True)
-        try:
-            await query.edit_message_text(
-                msg_pro_required(),
-                reply_markup=kb_contact_admin(),
-            )
-        except Exception:
-            pass
-        return
 
     # 1. Channel membership verification check
     if data == "verify_membership":
@@ -558,6 +610,97 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
             pass
         await query.answer(text="Broadcast cancelled")
 
+    # 7. Section Selection: Ad Account Automation
+    elif data == "select_ad_account":
+        context.user_data["automation_section"] = "ad_account"
+        await query.answer(text="Selected: Ad Account Automation 📊")
+        free_rem = get_free_trials_remaining(user_id) if not is_pro_user(user_id) else None
+        prompt_text = msg_ad_account_prompt(free_remaining=free_rem)
+        try:
+            await query.edit_message_text(prompt_text)
+        except Exception:
+            if update.effective_chat:
+                await context.bot.send_message(chat_id=update.effective_chat.id, text=prompt_text)
+
+    # 8. Section Selection: FB Add
+    elif data == "select_fb_add":
+        if not is_ultimate_user(user_id):
+            await query.answer(text="Ultimate Plan Required 🔒", show_alert=True)
+            req_text = msg_fb_add_ultimate_required()
+            try:
+                await query.edit_message_text(req_text, reply_markup=kb_contact_admin())
+            except Exception:
+                if update.effective_chat:
+                    await context.bot.send_message(chat_id=update.effective_chat.id, text=req_text, reply_markup=kb_contact_admin())
+            return
+
+        context.user_data["automation_section"] = "fb_add"
+        await query.answer(text="Selected: FB Add 🔗")
+        fb_prompt = msg_fb_add_prompt()
+        try:
+            await query.edit_message_text(fb_prompt)
+        except Exception:
+            if update.effective_chat:
+                await context.bot.send_message(chat_id=update.effective_chat.id, text=fb_prompt)
+
+    # 9. Ultimate Process Selection: Ad Account
+    elif data == "start_proc_ad_account":
+        if not is_ultimate_user(user_id):
+            await query.answer("Ultimate access required.", show_alert=True)
+            return
+        pending = context.user_data.pop("pending_credentials", None)
+        if not pending:
+            await query.answer("⚠️ Credentials expired. Please send 3 lines again.", show_alert=True)
+            try:
+                await query.edit_message_text("⚠️ No pending credentials found. Please send your 3 lines again.")
+            except Exception:
+                pass
+            return
+        await query.answer("Starting Ad Account Automation 📊")
+        await _start_ad_account_job(
+            context=context,
+            user_id=user_id,
+            chat_id=update.effective_chat.id,
+            username=pending["username"],
+            password=pending["password"],
+            totp_secret=pending["totp_secret"],
+            query=query,
+        )
+
+    # 10. Ultimate Process Selection: FB Add
+    elif data == "start_proc_fb_add":
+        if not is_ultimate_user(user_id):
+            await query.answer("Ultimate access required.", show_alert=True)
+            return
+        pending = context.user_data.pop("pending_credentials", None)
+        if not pending:
+            await query.answer("⚠️ Credentials expired. Please send 3 lines again.", show_alert=True)
+            try:
+                await query.edit_message_text("⚠️ No pending credentials found. Please send your 3 lines again.")
+            except Exception:
+                pass
+            return
+        await query.answer("Starting FB Add 🔗")
+        await _start_fb_add_job(
+            context=context,
+            user_id=user_id,
+            chat_id=update.effective_chat.id,
+            username=pending["username"],
+            password=pending["password"],
+            totp_secret=pending["totp_secret"],
+            query=query,
+        )
+
+    # 11. Cancel Process Selection
+    elif data == "cancel_proc_selection":
+        context.user_data.pop("pending_credentials", None)
+        await query.answer("Cancelled")
+        try:
+            await query.edit_message_text("❌ Process selection cancelled.")
+        except Exception:
+            pass
+
+
 
 async def _execute_broadcast(bot, admin_user_id: int, from_chat_id: int, message_id: int):
     """Broadcast message to all active users with rate limiting and error handling."""
@@ -609,39 +752,44 @@ async def _execute_broadcast(bot, admin_user_id: int, from_chat_id: int, message
         log_event("error", f"Could not send broadcast report to admin: {exc}")
 
 
-async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Parse 3-line credentials message and trigger automation."""
-    if not await _check_sub(update, context):
-        return
-
-    if not update.effective_message or not update.effective_user or not update.effective_chat:
-        return
-
-    text = update.effective_message.text or ""
-    raw_lines = text.strip().splitlines()
-    lines = [line.strip() for line in raw_lines if line.strip()]
-
-    # Validate exact 3-line input format
-    if len(lines) != 3:
-        await update.effective_message.reply_text(msg_invalid_format())
-        return
-
-    username, password, totp_secret = lines[0], lines[1], lines[2]
-    user_id = update.effective_user.id
-    chat_id = update.effective_chat.id
-
+async def _start_ad_account_job(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: int,
+    chat_id: int,
+    username: str,
+    password: str,
+    totp_secret: Optional[str] = None,
+    reply_to_message=None,
+    query=None,
+):
+    """Submit and dispatch an Ad Account automation job."""
     async def on_job_completed(job: Job):
         """Callback invoked when automation finishes."""
         try:
             if job.status == "SUCCESS":
                 ad_id = job.created_account.get("ad_account_id") if job.created_account else "Verified"
                 ad_name = job.created_account.get("ad_account_name") if job.created_account else config.AD_ACCOUNT_NAME
+                
+                free_trial_text = None
+                if not is_pro_user(job.user_id):
+                    new_count = increment_user_free_success(job.user_id)
+                    remaining = max(0, config.FREE_TRIAL_LIMIT - new_count)
+                    if remaining == 0:
+                        free_trial_text = (
+                            f"🎁 Free Trial: {new_count}/{config.FREE_TRIAL_LIMIT} used (0 remaining).\n"
+                            f"⚠️ You have used all {config.FREE_TRIAL_LIMIT} free trial Ad Accounts. "
+                            "To continue creating Ad Accounts, please purchase a Pro or Ultimate plan."
+                        )
+                    else:
+                        free_trial_text = f"🎁 Free Trial: {new_count}/{config.FREE_TRIAL_LIMIT} used ({remaining} remaining)."
+
                 reply = msg_job_success(
                     username=job.username,
                     ad_account_id=ad_id,
                     ad_account_name=ad_name,
                     password=job.password_backup,
                     totp_secret=job.totp_secret_backup,
+                    free_trial_info=free_trial_text,
                 )
             elif job.status == "VERIFICATION_REQUIRED":
                 reply = msg_verification_required(job.username)
@@ -700,36 +848,263 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         callback=on_job_completed,
     )
 
+    async def send_response(text: str, reply_markup=None):
+        if query:
+            try:
+                await query.edit_message_text(text, reply_markup=reply_markup)
+                return
+            except Exception:
+                pass
+        if reply_to_message:
+            await reply_to_message.reply_text(text, reply_markup=reply_markup)
+        else:
+            await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+
     if result_code == "ALREADY_CREATED":
         existing = get_existing_ad_account_for_instagram_user(username)
         ad_id = existing.ad_account_id if existing else None
         ad_name = existing.ad_account_name if existing else None
-        await update.effective_message.reply_text(
+        await send_response(
             msg_account_already_has_ad_account(
                 username=username,
                 ad_account_id=ad_id,
                 ad_account_name=ad_name,
             )
         )
+    elif result_code == "FREE_TRIAL_EXHAUSTED":
+        await send_response(
+            msg_free_trial_exhausted(used=config.FREE_TRIAL_LIMIT, max_trials=config.FREE_TRIAL_LIMIT),
+            reply_markup=kb_contact_admin(),
+        )
     elif result_code == "DUPLICATE":
-        await update.effective_message.reply_text(msg_duplicate_job(username))
+        await send_response(msg_duplicate_job(username))
     elif result_code == "PRO_NO_QUEUE":
-        await update.effective_message.reply_text(msg_pro_no_queue())
+        await send_response(msg_pro_no_queue())
     elif result_code == "USER_LIMIT":
         max_jobs = get_user_max_parallel_jobs(user_id)
-        await update.effective_message.reply_text(msg_user_limit_reached(max_jobs))
+        await send_response(msg_user_limit_reached(max_jobs))
     elif result_code == "INVALID_TOTP":
-        await update.effective_message.reply_text(msg_invalid_totp())
+        await send_response(msg_invalid_totp())
     elif result_code == "STARTED" and job:
-        await update.effective_message.reply_text(
+        await send_response(
             msg_job_started(job.username, job.job_id),
             reply_markup=kb_job_running(job.job_id),
         )
     elif result_code == "QUEUED" and job:
-        await update.effective_message.reply_text(
+        await send_response(
             msg_job_queued(job.username, job.job_id, job.position),
             reply_markup=kb_job_queued(job.job_id),
         )
+
+
+async def _start_fb_add_job(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: int,
+    chat_id: int,
+    username: str,
+    password: str,
+    totp_secret: Optional[str] = None,
+    reply_to_message=None,
+    query=None,
+):
+    """Submit and dispatch an FB Add automation job."""
+    async def send_response(text: str, reply_markup=None):
+        if query:
+            try:
+                await query.edit_message_text(text, reply_markup=reply_markup)
+                return
+            except Exception:
+                pass
+        if reply_to_message:
+            await reply_to_message.reply_text(text, reply_markup=reply_markup)
+        else:
+            await context.bot.send_message(chat_id=chat_id, text=text, reply_markup=reply_markup)
+
+    if not is_ultimate_user(user_id):
+        await send_response(
+            msg_fb_add_ultimate_required(),
+            reply_markup=kb_contact_admin(),
+        )
+        return
+
+    async def on_fb_add_completed(fb_job: FBAddJob):
+        """Callback invoked when FB Add finishes."""
+        try:
+            if fb_job.status == "SUCCESS":
+                reply = msg_fb_add_success(username=fb_job.username, job_id=fb_job.job_id)
+            elif fb_job.status == "MISSING_POPUP":
+                reply = msg_fb_add_missing_popup(username=fb_job.username, job_id=fb_job.job_id)
+            elif fb_job.status == "CANCELLED":
+                reply = f"⏹️ FB Add cancelled for @{fb_job.username} (Job #{fb_job.job_id})."
+            else:
+                reason = (
+                    fb_job.result.reason
+                    if fb_job.result and fb_job.result.reason
+                    else "Automation failed"
+                )
+                reply = msg_fb_add_failed(
+                    username=fb_job.username, job_id=fb_job.job_id, reason=reason
+                )
+
+            await context.bot.send_message(chat_id=fb_job.chat_id, text=reply)
+
+            if fb_job.screenshot:
+                try:
+                    await context.bot.send_photo(
+                        chat_id=fb_job.chat_id,
+                        photo=InputFile(
+                            fb_job.screenshot,
+                            filename=f"fb-add-{fb_job.job_id}.jpg",
+                        ),
+                        caption=f"FB Add 📸 @{fb_job.username} (Job #{fb_job.job_id})",
+                    )
+                except Exception as photo_exc:
+                    log_event(
+                        "error",
+                        f"Failed sending FB Add screenshot to {fb_job.chat_id}: {photo_exc}",
+                    )
+        except Exception as exc:
+            log_event(
+                "error",
+                f"Failed sending FB Add completion to {fb_job.chat_id}: {exc}",
+            )
+
+    fb_job, result_code = await fb_add_manager.submit_job(
+        user_id=user_id,
+        chat_id=chat_id,
+        username=username,
+        password=password,
+        totp_secret=totp_secret,
+        callback=on_fb_add_completed,
+    )
+
+    if result_code == "UNAUTHORIZED":
+        await send_response(
+            msg_fb_add_ultimate_required(),
+            reply_markup=kb_contact_admin(),
+        )
+    elif result_code == "DUPLICATE":
+        await send_response(msg_duplicate_job(username))
+    elif result_code == "INVALID_TOTP":
+        await send_response(msg_invalid_totp())
+    elif result_code == "STARTED" and fb_job:
+        await send_response(
+            msg_fb_add_started(fb_job.username, fb_job.job_id),
+            reply_markup=kb_job_running(fb_job.job_id),
+        )
+    elif result_code == "QUEUED" and fb_job:
+        await send_response(
+            msg_fb_add_queued(fb_job.username, fb_job.job_id, fb_job.position),
+            reply_markup=kb_job_queued(fb_job.job_id),
+        )
+
+
+async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Parse 3-line credentials message and handle quick reply keyboard buttons."""
+    if not await _check_sub(update, context):
+        return
+
+    if not update.effective_message or not update.effective_user or not update.effective_chat:
+        return
+
+    text = (update.effective_message.text or "").strip()
+    user_id = update.effective_user.id
+    chat_id = update.effective_chat.id
+
+    # 1. Quick navigation buttons from the 4-dot persistent bottom menu
+    clean_text = text.lower()
+    if clean_text in ("📊 ad account automation", "ad account automation"):
+        context.user_data["automation_section"] = "ad_account"
+        free_rem = get_free_trials_remaining(user_id) if not is_pro_user(user_id) else None
+        await update.effective_message.reply_text(
+            msg_ad_account_prompt(free_remaining=free_rem),
+            reply_markup=kb_main_reply_keyboard(),
+        )
+        return
+
+    if clean_text in ("🔗 fb add", "fb add", "🔗 fb add (connect fb)", "fb add (connect fb)"):
+        if not is_ultimate_user(user_id):
+            await update.effective_message.reply_text(
+                msg_fb_add_ultimate_required(),
+                reply_markup=kb_contact_admin(),
+            )
+            return
+        context.user_data["automation_section"] = "fb_add"
+        await update.effective_message.reply_text(
+            msg_fb_add_prompt(),
+            reply_markup=kb_main_reply_keyboard(),
+        )
+        return
+
+    if clean_text in ("👑 my plan", "my plan"):
+        await plan_command(update, context)
+        return
+
+    if clean_text in ("📊 job status", "job status"):
+        await status_command(update, context)
+        return
+
+    if clean_text in ("📖 help", "help"):
+        await help_command(update, context)
+        return
+
+    if clean_text in ("⚡ server status", "server status"):
+        await server_command(update, context)
+        return
+
+    if clean_text in ("❌ close menu", "close menu", "close"):
+        from telegram import ReplyKeyboardRemove
+        await update.effective_message.reply_text(
+            "Menu closed. Tap the 🎛️ 4-dot icon or send /start to reopen anytime.",
+            reply_markup=ReplyKeyboardRemove(),
+        )
+        return
+
+    # 2. Parse 3-line credentials format
+    raw_lines = text.splitlines()
+    lines = [line.strip() for line in raw_lines if line.strip()]
+
+    # Validate exact 3-line input format
+    if len(lines) != 3:
+        await update.effective_message.reply_text(
+            msg_invalid_format(),
+            reply_markup=kb_main_reply_keyboard(),
+        )
+        return
+
+    username, password, totp_secret = lines[0], lines[1], lines[2]
+
+    # If Ultimate user (or owner), present inline process selection
+    if is_ultimate_user(user_id):
+        context.user_data["pending_credentials"] = {
+            "username": username,
+            "password": password,
+            "totp_secret": totp_secret,
+        }
+        await update.effective_message.reply_text(
+            msg_ultimate_process_select(username),
+            reply_markup=kb_ultimate_process_select(),
+        )
+        return
+
+    # For non-ultimate users (Free Trial / Pro)
+    section = context.user_data.get("automation_section", "ad_account")
+    if section == "fb_add":
+        await update.effective_message.reply_text(
+            msg_fb_add_ultimate_required(),
+            reply_markup=kb_contact_admin(),
+        )
+        return
+
+    await _start_ad_account_job(
+        context=context,
+        user_id=user_id,
+        chat_id=chat_id,
+        username=username,
+        password=password,
+        totp_secret=totp_secret,
+        reply_to_message=update.effective_message,
+    )
 
 
 def register_handlers(app: Application):
@@ -747,6 +1122,7 @@ def register_handlers(app: Application):
     app.add_handler(CommandHandler("addultimate", addultimate_command))
     app.add_handler(CommandHandler("removepro", removepro_command))
     app.add_handler(CommandHandler("removeultimate", removeultimate_command))
+    app.add_handler(CommandHandler("resetfree", resetfree_command))
     app.add_handler(CommandHandler("broadcast", broadcast_command))
     app.add_handler(CallbackQueryHandler(handle_callback_query))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text_message))

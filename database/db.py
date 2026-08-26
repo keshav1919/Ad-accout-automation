@@ -37,6 +37,7 @@ def init_db():
     # Check and add missing columns if upgrading an existing SQLite database
     try:
         with engine.connect() as conn:
+            # pro_users table migrations
             res = conn.execute(text("PRAGMA table_info(pro_users)")).fetchall()
             col_names = [col[1] for col in res] if res else []
             if col_names:
@@ -45,6 +46,14 @@ def init_db():
                     conn.commit()
                 if "expires_at" not in col_names:
                     conn.execute(text("ALTER TABLE pro_users ADD COLUMN expires_at DATETIME"))
+                    conn.commit()
+
+            # telegram_users table migrations
+            res_users = conn.execute(text("PRAGMA table_info(telegram_users)")).fetchall()
+            user_col_names = [col[1] for col in res_users] if res_users else []
+            if user_col_names:
+                if "free_success_count" not in user_col_names:
+                    conn.execute(text("ALTER TABLE telegram_users ADD COLUMN free_success_count INTEGER DEFAULT 0"))
                     conn.commit()
     except Exception:
         pass
